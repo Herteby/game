@@ -22,6 +22,7 @@ import Minimap
 import Playground exposing (Computer, Keyboard, Screen, Shape)
 import Playground.Internal exposing (TextureManager)
 import Set exposing (Set)
+import Sound
 import Task
 import Terrain
 import Time
@@ -43,8 +44,10 @@ init account others posix =
       , textures = { done = Dict.empty, loading = Set.empty }
       , totalToLoad = Set.empty
       , entities = []
+      , username = account.username
       , player = account.character
       , others = Dict.map (\_ c -> ( c, c.coords )) others
+      , bubbles = Dict.empty
       , chunks = Dict.empty
       , messages = []
       , chatInput = Nothing
@@ -54,6 +57,7 @@ init account others posix =
       , fps = []
       , showMinimap = False
       , starting = True
+      , stick = Nothing
       }
     , Task.perform GotViewport Browser.Dom.getViewport
     )
@@ -92,13 +96,14 @@ update msg model =
         KeyDown key ->
             if key == Key.Enter then
                 case model.chatInput of
-                    Just message ->
-                        ( { model | chatInput = Nothing, keyboard = [] }
-                        , if message == "" then
-                            Cmd.none
+                    Just "" ->
+                        ( { model | chatInput = Nothing, keyboard = [] }, Cmd.none )
 
-                          else
-                            Lamdera.sendToBackend (SendMessage message)
+                    Just message ->
+                        -- show our own bubble right away; the backend's echo just restarts its timer
+                        ( { model | chatInput = Nothing, keyboard = [] }
+                            |> addBubble (UserMessage { username = model.username, skin = model.player.skin, message = message })
+                        , Lamdera.sendToBackend (SendMessage message)
                         )
 
                     Nothing ->
@@ -126,6 +131,7 @@ update msg model =
             ( { model
                 | time = { now = model.time.now, delta = 0 }
                 , keyboard = []
+                , stick = Nothing
               }
             , Cmd.none
             )
@@ -164,22 +170,37 @@ update msg model =
 
                 ( textures, cmd__ ) =
                     requestTexture missing model.textures
+
+                player =
+                    if model.chatInput == Nothing then
+                        Character.update (World.blocked model.chunks) model.time (movementInput model) model.player
+
+                    else
+                        model.player
+
+                -- a foot lands every 250ms of the walk animation (see Character.render)
+                step =
+                    now // 250
+
+                footstep =
+                    if player.speed /= Standing && step /= model.time.now // 250 then
+                        World.terrainAt model.chunks { x = player.coords.x, y = player.coords.y + Character.feetOffset }
+                            |> Maybe.map (Sound.footstep step)
+                            |> Maybe.withDefault Cmd.none
+
+                    else
+                        Cmd.none
             in
             ( { model
                 | time = { now = now, delta = delta }
                 , entities = entities
                 , lastUpdate = lastUpdate
                 , textures = textures
-                , player =
-                    if model.chatInput == Nothing then
-                        Character.update (World.blocked model.chunks) model model.player
-
-                    else
-                        model.player
+                , player = player
                 , others = Dict.map (\_ ( c, coords ) -> ( c, Character.interpolate model.time c coords )) model.others
                 , fps = 1000 // model.time.delta :: model.fps |> List.take 60
               }
-            , Cmd.batch [ cmd_, cmd__ ]
+            , Cmd.batch [ cmd_, cmd__, footstep ]
             )
                 |> andThen (checkChunk cx cy)
                 |> andThen (checkChunk (cx + 1) cy)
@@ -189,6 +210,50 @@ update msg model =
 
         ChatInput message ->
             ( { model | chatInput = Just message }, Cmd.none )
+
+        OpenChat ->
+            ( { model | chatInput = Just "", keyboard = [] }
+            , Browser.Dom.focus "chatInput" |> Task.attempt (always Noop2)
+            )
+
+        TouchStart id pos ->
+            case model.stick of
+                Nothing ->
+                    ( { model
+                        | stick = Just { id = id, origin = pos, current = pos }
+
+                        -- touching the world closes an empty chat box, so the player can walk again
+                        , chatInput =
+                            if model.chatInput == Just "" then
+                                Nothing
+
+                            else
+                                model.chatInput
+                      }
+                    , Cmd.none
+                    )
+
+                Just _ ->
+                    ( model, Cmd.none )
+
+        TouchMove id pos ->
+            case model.stick of
+                Just stick ->
+                    if stick.id == id then
+                        ( { model | stick = Just { stick | current = pos } }, Cmd.none )
+
+                    else
+                        ( model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        TouchEnd id ->
+            if Maybe.map .id model.stick == Just id then
+                ( { model | stick = Nothing }, Cmd.none )
+
+            else
+                ( model, Cmd.none )
 
         ToggleMinimap ->
             ( { model | showMinimap = not model.showMinimap }, Cmd.none )
@@ -243,8 +308,11 @@ calculateRemaining model =
           )
 
 
-view : GameModel -> Html GameMsg
-view model =
+{-| `toMsg` wraps the page's messages, and `extraButtons` (from Frontend, like the
+mute button) go after the page's own buttons in the bottom left row
+-}
+view : (GameMsg -> msg) -> List (Html msg) -> GameModel -> Html msg
+view toMsg extraButtons model =
     if model.starting then
         let
             remaining =
@@ -257,14 +325,34 @@ view model =
 
     else
         div []
+            [ gameView model |> Html.map toMsg
+            , div [ class "bottomLeft" ]
+                ((lazy2 chat model.messages model.chatInput
+                    :: [ uiButton Solid.users "Open player list" TogglePlayerList
+                       , uiButton Solid.map "Show map" ToggleMinimap
+                       ]
+                 )
+                    |> List.map (Html.map toMsg)
+                    |> (\buttons -> buttons ++ extraButtons)
+                )
+            ]
+
+
+gameView : GameModel -> Html GameMsg
+gameView model =
+    div []
             [ WebGL.toHtmlWith webGLOption
-                [ Attributes.width (round model.screen.width)
-                , Attributes.height (round model.screen.height)
-                ]
+                ([ Attributes.width (round model.screen.width)
+                 , Attributes.height (round model.screen.height)
+                 , class "gameCanvas"
+                 ]
+                    ++ touchEvents
+                )
                 model.entities
-            , lazy2 chat model.messages model.chatInput
+            , joystick model.stick
             , info model
-            , namePlates model.player model.others
+            , namePlates (zoomLevel model.keyboard) model.player model.others
+            , speechBubbles model
             , if model.showPlayerList then
                 playerList model.others
 
@@ -292,8 +380,7 @@ info { fps, player } =
 
 chat : List ( Int, Message ) -> Maybe String -> Html GameMsg
 chat messages chatInput =
-    div [ class "bottomLeft" ]
-        [ div [ class "chat" ]
+    div [ class "chat" ]
             [ messages
                 |> List.reverse
                 |> List.map
@@ -327,11 +414,103 @@ chat messages chatInput =
                         []
 
                 Nothing ->
-                    div [ class "chatHint" ] [ text "Press enter to chat" ]
+                    div [ class "chatHint", onClick OpenChat ]
+                        [ span [ class "keyboardOnly" ] [ text "Press enter to chat" ]
+                        , span [ class "touchOnly" ] [ text "Tap here to chat" ]
+                        ]
             ]
-        , uiButton Solid.users "Open player list" TogglePlayerList
-        , uiButton Solid.map "Show map" ToggleMinimap
-        ]
+
+
+{-| How far (screen pixels) the finger must drag before the character moves, and before it sprints
+-}
+stickDeadZone : Float
+stickDeadZone =
+    10
+
+
+stickSprintAt : Float
+stickSprintAt =
+    70
+
+
+{-| The joystick ring's radius; the knob stays inside it
+-}
+stickRadius : Float
+stickRadius =
+    50
+
+
+movementInput : GameModel -> Character.Input
+movementInput model =
+    case model.stick of
+        Just { origin, current } ->
+            let
+                -- screen y grows downwards, world y upwards
+                delta =
+                    { x = current.x - origin.x, y = origin.y - current.y }
+
+                length =
+                    Vec2.length delta
+            in
+            if length < stickDeadZone then
+                { dir = { x = 0, y = 0 }, sprint = False }
+
+            else
+                { dir = Vec2.normalize delta, sprint = length > stickSprintAt }
+
+        Nothing ->
+            Character.keyboardInput model.keyboard
+
+
+touchEvents : List (Attribute GameMsg)
+touchEvents =
+    let
+        touch toMsg =
+            Decode.map3 (\id x y -> toMsg id { x = x, y = y })
+                (Decode.at [ "changedTouches", "0", "identifier" ] Decode.int)
+                (Decode.at [ "changedTouches", "0", "clientX" ] Decode.float)
+                (Decode.at [ "changedTouches", "0", "clientY" ] Decode.float)
+
+        ended =
+            Decode.at [ "changedTouches", "0", "identifier" ] Decode.int |> Decode.map TouchEnd
+    in
+    [ on "touchstart" (touch TouchStart)
+    , on "touchmove" (touch TouchMove)
+    , on "touchend" ended
+    , on "touchcancel" ended
+    ]
+
+
+joystick : Maybe Stick -> Html msg
+joystick maybeStick =
+    case maybeStick of
+        Just { origin, current } ->
+            let
+                delta =
+                    Vec2.sub current origin
+
+                length =
+                    Vec2.length delta
+
+                knob =
+                    if length > stickRadius then
+                        Vec2.scale (stickRadius / length) delta
+
+                    else
+                        delta
+
+                px n =
+                    String.fromFloat n ++ "px"
+            in
+            div
+                [ classList [ ( "joystick", True ), ( "sprinting", length > stickSprintAt ) ]
+                , style "left" (px origin.x)
+                , style "top" (px origin.y)
+                ]
+                [ div [ class "knob", style "transform" ("translate(" ++ px knob.x ++ "," ++ px knob.y ++ ")") ] [] ]
+
+        Nothing ->
+            none
 
 
 uiButton : Icon -> String -> msg -> Html msg
@@ -344,18 +523,97 @@ uiButton icon title msg =
         [ Icon.view [] icon ]
 
 
-namePlates : Character -> Dict String ( Character, Vec2 ) -> Html GameMsg
-namePlates player others =
+{-| World pixels from a character's coords up to the top of its head
+(the sprite is 36px tall, centered on the coords)
+-}
+headHeight : Float
+headHeight =
+    18
+
+
+{-| Screen pixels a name plate takes up
+-}
+namePlateHeight : Float
+namePlateHeight =
+    18
+
+
+namePlates : Float -> Character -> Dict String ( Character, Vec2 ) -> Html GameMsg
+namePlates zoom player others =
     div [ class "namePlates overlay" ]
         [ Dict.toList others
             |> List.map
                 (\( username, ( _, { x, y } ) ) ->
                     div
                         [ class "namePlate"
-                        , style "top" (px ((player.coords.y - y) * 2))
-                        , style "left" (px ((x - player.coords.x) * 2))
+                        , style "top" (px ((player.coords.y - y - headHeight) * zoom - namePlateHeight))
+                        , style "left" (px ((x - player.coords.x) * zoom))
                         ]
                         [ text username ]
+                )
+            |> div []
+        ]
+
+
+{-| Show a chat message over the head of whoever sent it. Longer messages stay up longer.
+-}
+addBubble : Message -> GameModel -> GameModel
+addBubble message model =
+    case message of
+        UserMessage m ->
+            { model
+                | bubbles =
+                    Dict.insert m.username
+                        { message = m.message
+                        , until = model.time.now + clamp 4000 12000 (2500 + 60 * String.length m.message)
+                        }
+                        model.bubbles
+            }
+
+        SystemMessage _ ->
+            model
+
+
+speechBubbles : GameModel -> Html GameMsg
+speechBubbles { username, player, others, bubbles, time, keyboard } =
+    let
+        zoom =
+            zoomLevel keyboard
+    in
+    div [ class "speechBubbles" ]
+        [ bubbles
+            |> Dict.toList
+            |> List.filterMap
+                (\( name, bubble ) ->
+                    if bubble.until < time.now then
+                        Nothing
+
+                    else
+                        (if name == username then
+                            Just ( player.coords, False )
+
+                         else
+                            Dict.get name others |> Maybe.map (\( _, coords ) -> ( coords, True ))
+                        )
+                            |> Maybe.map
+                                (\( { x, y }, hasNamePlate ) ->
+                                    div
+                                        [ class "speechBubble"
+                                        , style "top"
+                                            (px
+                                                ((player.coords.y - y - headHeight) * zoom
+                                                    - (if hasNamePlate then
+                                                        namePlateHeight + 4
+
+                                                       else
+                                                        4
+                                                      )
+                                                )
+                                            )
+                                        , style "left" (px ((x - player.coords.x) * zoom))
+                                        ]
+                                        [ text bubble.message ]
+                                )
                 )
             |> div []
         ]
@@ -392,15 +650,22 @@ loadingBar toLoad progress =
         ]
 
 
+{-| Screen pixels per world pixel: 2, or 1 (zoomed out) while holding space
+-}
+zoomLevel : List Key.Key -> Float
+zoomLevel keyboard =
+    if List.member Key.Spacebar keyboard then
+        1
+
+    else
+        2
+
+
 render : GameModel -> List Shape
 render game =
     let
         zoom =
-            if List.member Key.Spacebar game.keyboard then
-                1
-
-            else
-                2
+            zoomLevel game.keyboard
 
         onScreen =
             { left = game.player.coords.x - game.screen.width / 2 / zoom
@@ -449,7 +714,9 @@ render game =
         |> Playground.scale zoom
         |> Playground.move (negate game.player.coords.x * zoom) (negate game.player.coords.y * zoom)
     , if game.showMinimap then
-        Minimap.render game.chunks |> Playground.fade 0.8
+        Minimap.render game.screen game.player.coords
+            (game.player.coords :: List.map Tuple.second (Dict.values game.others))
+            game.chunks
 
       else
         Playground.square Playground.black 0

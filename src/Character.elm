@@ -28,11 +28,18 @@ type Speed
     | Sprinting
 
 
+{-| Where new characters start out
+-}
+startCoords : Vec2
+startCoords =
+    { x = -593, y = -381 }
+
+
 create : Int -> Maybe Character
 create skin =
     if List.member skin skinList then
         Just
-            { coords = { x = 0, y = 0 }
+            { coords = startCoords
             , direction = Down
             , speed = Standing
             , skin = skin
@@ -47,26 +54,37 @@ skinList =
     List.range 1 45
 
 
-update : (Vec2 -> Bool) -> { a | keyboard : List Key, time : Time } -> Character -> Character
-update blocked { keyboard, time } player =
-    let
-        dir =
-            toXY keyboard
+{-| Movement input: a direction (length 0 to 1) and whether to sprint.
+Comes from the keyboard or the touch joystick.
+-}
+type alias Input =
+    { dir : Vec2
+    , sprint : Bool
+    }
 
+
+keyboardInput : List Key -> Input
+keyboardInput keyboard =
+    { dir = toXY keyboard
+    , sprint =
+        List.any
+            (\k ->
+                case k of
+                    Key.Shift _ ->
+                        True
+
+                    _ ->
+                        False
+            )
+            keyboard
+    }
+
+
+update : (Vec2 -> Bool) -> Time -> Input -> Character -> Character
+update blocked time { dir, sprint } player =
+    let
         d =
             time.delta |> toFloat |> clamp 0 60
-
-        sprint =
-            List.any
-                (\k ->
-                    case k of
-                        Key.Shift _ ->
-                            True
-
-                        _ ->
-                            False
-                )
-                keyboard
 
         speed_ =
             if sprint then
@@ -74,6 +92,7 @@ update blocked { keyboard, time } player =
 
             else
                 speed
+
         step =
             Vec2.scale (speed_ * d) dir
 
@@ -97,22 +116,24 @@ update blocked { keyboard, time } player =
             -- Move one axis at a time so the player slides along obstacles
             tryMove (tryMove player.coords { x = step.x, y = 0 }) { x = 0, y = step.y }
         , direction =
-            if dir.y > 0 then
-                Up
+            -- the stronger axis wins, so a joystick held mostly sideways faces sideways
+            if dir == { x = 0, y = 0 } then
+                player.direction
 
-            else if dir.y < 0 then
-                Down
+            else if abs dir.y >= abs dir.x then
+                if dir.y > 0 then
+                    Up
+
+                else
+                    Down
 
             else if dir.x < 0 then
                 Left
 
-            else if dir.x > 0 then
-                Right
-
             else
-                player.direction
+                Right
         , speed =
-            if toXY keyboard == { x = 0, y = 0 } then
+            if dir == { x = 0, y = 0 } then
                 Standing
 
             else if sprint then

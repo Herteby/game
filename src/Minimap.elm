@@ -1,5 +1,6 @@
 module Minimap exposing (..)
 
+import AltMath.Vector2 exposing (Vec2)
 import Chunk exposing (Chunk, Request(..))
 import Dict exposing (Dict)
 import Png
@@ -8,24 +9,75 @@ import Playground
 import Terrain exposing (Terrain(..))
 
 
-render : Dict ( Int, Int ) (Request Chunk) -> Playground.Shape
-render chunks =
-    chunks
-        |> Dict.toList
-        |> List.filterMap
-            (\( ( x, y ), chunk ) ->
-                case chunk of
-                    Pending ->
-                        Nothing
+{-| The map, one pixel per tile, centered on the player, with a 2x2 yellow
+marker with a black border for every player (including ourselves). Everything is
+snapped to the screen's pixel grid so the map and markers stay sharp.
+-}
+render : Playground.Screen -> Vec2 -> List Vec2 -> Dict ( Int, Int ) (Request Chunk) -> Playground.Shape
+render screen center players chunks =
+    let
+        -- (0, 0) is the screen center, which is a pixel corner when the size is even
+        -- and a pixel center when it is odd
+        snap size =
+            if modBy 2 (round size) == 0 then
+                0
 
-                    Done chunk_ ->
-                        Playground.image 64 64 chunk_.minimap
-                            |> Playground.move
-                                (toFloat x * 64)
-                                (toFloat y * 64)
-                            |> Just
-            )
-        |> Playground.group
+            else
+                0.5
+
+        toMap coords =
+            ( toFloat (round (coords.x / tileSize)), toFloat (round (coords.y / tileSize)) )
+
+        ( cx, cy ) =
+            toMap center
+
+        -- shift from map pixels to screen position (the renderer misplaces shapes
+        -- inside a moved group, so every shape gets its final position directly)
+        ( ox, oy ) =
+            ( snap screen.width - cx, snap screen.height - cy )
+
+        terrain =
+            chunks
+                |> Dict.toList
+                |> List.filterMap
+                    (\( ( x, y ), chunk ) ->
+                        case chunk of
+                            Pending ->
+                                Nothing
+
+                            Done chunk_ ->
+                                Playground.image 64 64 chunk_.minimap
+                                    |> Playground.move
+                                        (toFloat x * 64 + ox)
+                                        (toFloat y * 64 + oy)
+                                    |> Playground.fade 0.8
+                                    |> Just
+                    )
+
+        -- even sized squares centered on a pixel corner, so they cover whole pixels
+        marker color size coords =
+            let
+                ( x, y ) =
+                    toMap coords
+            in
+            Playground.square color size
+                |> Playground.move (x + ox) (y + oy)
+
+        -- all borders first, so overlapping markers don't cover each other's yellow
+        borders =
+            List.map (marker Playground.black 4) players
+
+        markers =
+            List.map (marker Playground.yellow 2) players
+    in
+    Playground.group (terrain ++ borders ++ markers)
+
+
+{-| World pixels per tile, and so per map pixel
+-}
+tileSize : Float
+tileSize =
+    16
 
 
 chunkImage : Matrix Terrain -> String

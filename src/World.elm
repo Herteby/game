@@ -125,15 +125,18 @@ renderChunk now view ( cx, cy ) chunk =
         lastY =
             min (chunkSize - 1) (floor ((view.top + objectReach.down - oy) / tileSize))
 
-        addObject wx frame y maybeObject (( ground, standing ) as acc) =
+        addObject x y maybeObject (( ground, standing ) as acc) =
             case maybeObject of
                 Nothing ->
                     acc
 
                 Just object ->
                     let
-                        wy =
-                            oy + toFloat y * tileSize
+                        ( wx, wy ) =
+                            ( ox + toFloat x * tileSize, oy + toFloat y * tileSize )
+
+                        frame =
+                            Terrain.windFrame now (toFloat x * tileSize) (toFloat y * tileSize)
 
                         shape =
                             Object.render frame object |> Playground.move wx wy
@@ -149,7 +152,7 @@ renderChunk now view ( cx, cy ) chunk =
                 |> List.drop firstY
                 |> List.take (lastY - firstY + 1)
                 |> foldlIndexed firstY
-                    (addObject (ox + toFloat x * tileSize) (Terrain.windFrame now (cx * chunkSize + x)))
+                    (addObject x)
                     acc
 
         ( flat, upright ) =
@@ -190,42 +193,69 @@ dropEmptyLayers chunk =
     }
 
 
-{-| Whether a world position is impassable: water, or the trunk tile of a tree.
+{-| Whether a world position is impassable: water, lava, or the trunk tile of a tree.
 Unloaded chunks are never blocked.
 -}
 blocked : Dict ( Int, Int ) (Request Chunk) -> Vec2 -> Bool
-blocked chunks { x, y } =
+blocked chunks coords =
+    let
+        isLiquid =
+            case terrainAt chunks coords of
+                Just Water ->
+                    True
+
+                Just Magma ->
+                    True
+
+                _ ->
+                    False
+
+        -- object k is drawn centered at k*16
+        isTrunk =
+            locate chunks coords
+                |> Maybe.andThen
+                    (\( chunk, ( lx, ly ) ) ->
+                        chunk.objects
+                            |> List.getAt (round (lx / tileSize))
+                            |> Maybe.andThen (List.getAt (round (ly / tileSize)))
+                            |> Maybe.join
+                    )
+                |> Maybe.map Object.isObstacle
+                |> Maybe.withDefault False
+    in
+    isLiquid || isTrunk
+
+
+{-| The terrain at a world position, if its chunk is loaded
+-}
+terrainAt : Dict ( Int, Int ) (Request Chunk) -> Vec2 -> Maybe Terrain
+terrainAt chunks coords =
+    locate chunks coords
+        |> Maybe.andThen
+            (\( chunk, ( lx, ly ) ) ->
+                -- terrain tile i is drawn at [i*16, i*16+16) from matrix index i+2
+                Matrix.get (floor (lx / tileSize) + 2) (floor (ly / tileSize) + 2) chunk.terrain
+            )
+
+
+{-| The loaded chunk a world position is in, and the position within it (0 at
+its bottom-left corner)
+-}
+locate : Dict ( Int, Int ) (Request Chunk) -> Vec2 -> Maybe ( Chunk, ( Float, Float ) )
+locate chunks { x, y } =
     let
         size =
             chunkSize * tileSize
 
         ( cx, cy ) =
             ( floor ((x + size / 2) / size), floor ((y + size / 2) / size) )
-
-        -- position within the chunk, 0 at its bottom-left corner
-        ( lx, ly ) =
-            ( x + size / 2 - toFloat cx * size, y + size / 2 - toFloat cy * size )
     in
     case Dict.get ( cx, cy ) chunks of
         Just (Done chunk) ->
-            let
-                -- terrain tile i is drawn at [i*16, i*16+16) from matrix index i+2
-                isWater =
-                    Matrix.get (floor (lx / tileSize) + 2) (floor (ly / tileSize) + 2) chunk.terrain == Just Water
-
-                -- object k is drawn centered at k*16
-                isTrunk =
-                    chunk.objects
-                        |> List.getAt (round (lx / tileSize))
-                        |> Maybe.andThen (List.getAt (round (ly / tileSize)))
-                        |> Maybe.join
-                        |> Maybe.map Object.isObstacle
-                        |> Maybe.withDefault False
-            in
-            isWater || isTrunk
+            Just ( chunk, ( x + size / 2 - toFloat cx * size, y + size / 2 - toFloat cy * size ) )
 
         _ ->
-            False
+            Nothing
 
 
 permTable : PermutationTable

@@ -112,6 +112,13 @@ waterFrameTime =
     300
 
 
+{-| Milliseconds per lava glow frame, slower than the water so it pulses
+-}
+lavaFrameTime : Int
+lavaFrameTime =
+    450
+
+
 {-| Milliseconds per wind animation frame (grass and trees)
 -}
 windFrameTime : Int
@@ -119,18 +126,42 @@ windFrameTime =
     250
 
 
-{-| How many tile columns move together in a gust of wind
+{-| How many pixels a gust travels per wind frame
 -}
-windWave : Int
+windWave : Float
 windWave =
-    4
+    64
 
 
-{-| The wind frame at a given world tile column. Gusts roll from left to right.
+{-| Wind time in frames, wrapped so it stays precise in the shader. It wraps at a
+multiple of both the 4 frames and the 32 frame gust cycle, so nothing jumps.
 -}
-windFrame : Int -> Int -> Int
-windFrame now tileX =
-    modBy 4 (now // windFrameTime - tileX // windWave)
+windTime : Int -> Float
+windTime now =
+    toFloat (modBy (128 * windFrameTime) now) / toFloat windFrameTime
+
+
+{-| The wind frame (0-3) at a pixel, in pixels from the bottom left corner of its
+chunk. The same function as in the tilemap shader (Playground.Extra.Tilemap), minus
+the per-pixel jitter, so trees move with the grass around them.
+-}
+windFrame : Int -> Float -> Float -> Int
+windFrame now x y =
+    let
+        t =
+            windTime now
+
+        along =
+            x + y * 0.5
+
+        gust =
+            sin (2 * pi * (along / 512 - t / 32)) + 0.25
+    in
+    if gust > 0 then
+        modBy 4 (floor (t - along / windWave))
+
+    else
+        0
 
 
 render : Int -> ( Terrain, String ) -> Playground.Shape
@@ -181,6 +212,13 @@ render now ( t, map ) =
         Pond ->
             animatedWater now str map
 
+        Magma ->
+            Playground.animatedTilemap { frames = 4, frame = toFloat (modBy 4 (now // lavaFrameTime)), wave = 0 }
+                tileSize
+                tileSize
+                "/terrain/magmaAnimated.png"
+                map
+
         Grass ->
             windyGrass now str map
 
@@ -198,7 +236,7 @@ render now ( t, map ) =
 -}
 animatedWater : Int -> String -> String -> Playground.Shape
 animatedWater now str map =
-    Playground.animatedTilemap { frames = 4, frame = now // waterFrameTime, wave = 0 }
+    Playground.animatedTilemap { frames = 4, frame = toFloat (modBy 4 (now // waterFrameTime)), wave = 0 }
         tileSize
         tileSize
         ("/terrain/" ++ str ++ "Animated.png")
@@ -207,7 +245,7 @@ animatedWater now str map =
 
 windyGrass : Int -> String -> String -> Playground.Shape
 windyGrass now str map =
-    Playground.animatedTilemap { frames = 4, frame = now // windFrameTime, wave = toFloat windWave }
+    Playground.animatedTilemap { frames = 4, frame = windTime now, wave = windWave }
         tileSize
         tileSize
         ("/terrain/" ++ str ++ "Animated.png")

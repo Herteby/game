@@ -109,6 +109,10 @@
   border-radius: 6px;
   padding: 10px;
   z-index: 1;
+  box-sizing: border-box;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100vh - 20px);
+  max-height: calc(100dvh - 20px);
 }
 .UI__modal > *:not(:last-child) {
   margin-bottom: 10px;
@@ -264,6 +268,8 @@ main > *:not(:last-child) {
 .form {
   display: flex;
   flex-direction: column;
+  width: 300px;
+  max-width: 100%;
 }
 .form > *:not(:last-child) {
   margin-bottom: 15px;
@@ -273,23 +279,41 @@ main > *:not(:last-child) {
   flex-direction: column;
 }
 .characterPicker {
-  width: 900px;
+  width: 800px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex-shrink: 1;
 }
 .characterPicker h2 {
   text-align: center;
+  margin: 10px 0;
+  font-size: 20px;
 }
+/* scrolls when the screen is too small to show every character */
+.characterGrid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  overflow-y: auto;
+  min-height: 0;
+}
+/* sprites drawn at 2x (frames are 26x36), so the size must stay a multiple of the frame */
 .character {
-  width: 78px;
-  height: 120px;
+  width: 52px;
+  height: 80px;
+  padding: 0;
   border: none;
   background-color: transparent;
   outline: none;
-  background-size: 234px 432px;
+  background-size: 156px 288px;
   background-position: center top;
   image-rendering: pixelated;
-  margin: 10px;
-  border-radius: 10px;
+  margin: 6px;
+  border-radius: 8px;
   cursor: pointer;
+  flex-shrink: 0;
 }
 .character:hover,
 .character.selected {
@@ -334,6 +358,8 @@ main > *:not(:last-child) {
   display: flex;
   flex-direction: column;
   width: 400px;
+  max-width: calc(100vw - 92px);
+  box-sizing: border-box;
   border-radius: 6px;
   padding: 5px;
   background: rgba(0,0,0,0.3);
@@ -368,6 +394,51 @@ main > *:not(:last-child) {
 }
 .chat .chatHint {
   color: rgba(255,255,255,0.6);
+  cursor: pointer;
+}
+.touchOnly {
+  display: none;
+}
+/* phones and tablets: no keyboard to talk about */
+@media (hover: none) and (pointer: coarse) {
+  .touchOnly {
+    display: inline;
+  }
+  .keyboardOnly {
+    display: none;
+  }
+}
+.gameCanvas {
+  display: block;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* on-screen joystick, centered where the finger first touched */
+.joystick {
+  position: fixed;
+  width: 100px;
+  height: 100px;
+  margin: -50px 0 0 -50px;
+  border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.5);
+  background: rgba(0,0,0,0.15);
+  box-sizing: border-box;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.joystick .knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.6);
+  flex-shrink: 0;
+}
+.joystick.sprinting .knob {
+  background: rgba(242,202,49,0.8);
 }
 .coords {
   position: fixed;
@@ -375,7 +446,17 @@ main > *:not(:last-child) {
   left: 10px;
   text-shadow: 1px 1px #000;
 }
-.namePlates {
+/* name plates and speech bubbles: a zero-size anchor at the screen center (the player) */
+.namePlates,
+.speechBubbles {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
   pointer-events: none;
 }
 .namePlates > div {
@@ -383,12 +464,50 @@ main > *:not(:last-child) {
 }
 .namePlates .namePlate {
   width: 300px;
-  margin-top: -40px;
   margin-left: -150px;
   text-align: center;
   position: absolute;
   color: #fff;
   text-shadow: 1px 1px #000;
+}
+.speechBubbles > div {
+  position: relative;
+}
+.speechBubbles .speechBubble {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  width: max-content;
+  max-width: 220px;
+  padding: 4px 8px;
+  background: #fff;
+  color: #222;
+  border: 2px solid #222;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+/* the tail, pointing down at the speaker */
+.speechBubbles .speechBubble::after,
+.speechBubbles .speechBubble::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  border-style: solid;
+  border-color: transparent;
+}
+.speechBubbles .speechBubble::before {
+  top: 100%;
+  border-width: 7px 7px 0;
+  border-top-color: #222;
+}
+.speechBubbles .speechBubble::after {
+  top: 100%;
+  margin-top: -3px;
+  border-width: 5px 5px 0;
+  border-top-color: #fff;
 }
 .player {
   display: flex;
@@ -413,6 +532,7 @@ main > *:not(:last-child) {
   flex-direction: row;
   background: rgba(0,0,0,0.5);
   width: 400px;
+  max-width: calc(100vw - 30px);
   height: 50px;
   position: relative;
   border-radius: 6px;
@@ -544,4 +664,33 @@ main > *:not(:last-child) {
   100% {
     background-position: right top;
   }
+}
+/* bottom left outside the game, near where the game shows it */
+.muteButton {
+  position: fixed;
+  bottom: 10px;
+  left: 10px;
+  z-index: 10;
+}
+/* in the game it sits in the bottom left row with the other buttons */
+.bottomLeft .muteButton {
+  position: static;
+}
+.credits {
+  max-width: 400px;
+  overflow-y: auto;
+}
+.credits h2 {
+  margin-top: 0;
+}
+.credits ul {
+  padding-left: 20px;
+  margin: 0;
+}
+.credits li {
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+.credits a {
+  color: inherit;
 }

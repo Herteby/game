@@ -15,11 +15,15 @@ tilemap =
 
 
 {-| Like `tilemap`, but the tileset holds `frames` animation frames side by side,
-and `frame` picks which one to draw. With `wave` > 0, each group of `wave` tile
-columns is one frame behind the group to its left, so the animation rolls across
-the map from left to right.
+and `frame` picks which one to draw.
+
+With `wave` > 0 the frame is picked per pixel instead, for wind: gusts roll across
+the map diagonally, `wave` pixels per frame, every couple of pixels a little out
+of step with their neighbors, and with calm stretches in between. `frame` can be
+fractional then, so the gusts move smoothly. Terrain.windFrame is the same
+function, for objects.
 -}
-animatedTilemap : { frames : Int, frame : Int, wave : Float } -> Float -> Float -> String -> String -> Shape2d
+animatedTilemap : { frames : Int, frame : Float, wave : Float } -> Float -> Float -> String -> String -> Shape2d
 animatedTilemap { frames, frame, wave } tileW tileH tileset lut =
     Shape2d
         { x = 0
@@ -79,7 +83,7 @@ animatedTilemap { frames, frame, wave } tileW tileH tileset lut =
                                                         , uLut = lut_
                                                         , uLutSize = vec2 w2 h2
                                                         , uFrames = toFloat frames
-                                                        , uFrame = toFloat (modBy frames frame)
+                                                        , uFrame = frame
                                                         , uWave = wave
                                                         , z = z
                                                         }
@@ -115,6 +119,13 @@ float color2float(vec4 color) {
     + color.r * 256.0 * 256.0 * 256.0 * 255.0;
     }
 
+// cheap hash in 0..1 that stays accurate at mediump precision
+float hash(vec2 p) {
+    vec3 p3 = fract(vec3(mod(p, 64.).xyx) * .1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
 /**
  * Returns accurate MOD when arguments are approximate integers.
  */
@@ -138,9 +149,17 @@ void main () {
    vec2 tile = vec2(modI((index - 1.), grid.x), int(index - 1.) / int(grid.x));
    // inverting reading botom to top
    tile.y = grid.y - tile.y - 1.;
-   float frame = uWave > 0. ? mod(uFrame - floor(point.x / uWave), uFrames) : uFrame;
-   tile.x += frame * grid.x;
    vec2 fragmentOffsetPx = floor(offset * uTileSize);
+   float frame = mod(floor(uFrame + 0.5), uFrames);
+   if (uWave > 0.) {
+       // keep in sync with Terrain.windFrame
+       vec2 px = point * uTileSize + fragmentOffsetPx;
+       float along = px.x + px.y * 0.5;
+       float jitter = hash(floor(px / 2.));
+       float gust = sin(6.2831853 * (along / 512. - uFrame / 32.)) + jitter * 0.5;
+       frame = gust > 0. ? mod(floor(uFrame - along / uWave + jitter * 0.75), uFrames) : 0.;
+   }
+   tile.x += frame * grid.x;
    //(2i + 1)/(2N) Pixel center
    vec2 pixel = (floor(tile * uTileSize + fragmentOffsetPx) + 0.5) / uAtlasSize;
    gl_FragColor = texture2D(uAtlas, pixel);

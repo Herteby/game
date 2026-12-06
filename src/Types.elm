@@ -9,6 +9,7 @@ import Chunk exposing (Chunk, Request)
 import Dict exposing (Dict)
 import Hash exposing (Hash)
 import Keyboard.Key exposing (Key)
+import Lamdera exposing (ClientId, SessionId)
 import Playground exposing (Keyboard, Screen, Time)
 import Playground.Internal exposing (TextureManager)
 import Set exposing (Set)
@@ -19,11 +20,15 @@ import WebGL.Texture as Texture exposing (Texture)
 
 type alias FrontendModel =
     { page : Page
+    , music : Maybe Int -- the index of the playing track, Nothing until the first click or keypress
+    , muted : Bool
+    , showCredits : Bool
     }
 
 
 type Page
-    = StartPage
+    = Connecting
+    | StartPage
     | LoginPage LoginModel
     | RegisterPage RegisterModel
     | GamePage GameModel
@@ -32,6 +37,7 @@ type Page
 type alias BackendModel =
     { accounts : List Account
     , chunks : Dict ( Int, Int ) Chunk
+    , sessions : Dict SessionId String
     }
 
 
@@ -42,6 +48,12 @@ type FrontendMsg
     | GotoLogin
     | GotoRegister
     | GotTime Account (Dict String Character) Time.Posix
+    | StartMusic
+    | PlayTrack Int
+    | TrackEnded
+    | ToggleMute
+    | LoadedMuted Bool
+    | ToggleCredits
     | Noop
 
 
@@ -56,10 +68,13 @@ type ToBackend
 
 type BackendMsg
     = BNoop
+    | ClientConnected SessionId ClientId
+    | PregenerateChunks (List ( Int, Int ))
 
 
 type ToFrontend
     = LoggedIn Account (Dict String Character)
+    | NotLoggedIn
     | OtherLoggedIn String
     | CheckNameResponse Bool
     | WrongUsernameOrPassword
@@ -77,8 +92,10 @@ type alias GameModel =
     , textures : TextureManager
     , totalToLoad : Set String
     , entities : List Entity
+    , username : String
     , player : Character
     , others : Dict String ( Character, Vec2 )
+    , bubbles : Dict String Bubble
     , chunks : Dict ( Int, Int ) (Request Chunk)
     , messages : List ( Int, Message )
     , chatInput : Maybe String
@@ -88,6 +105,16 @@ type alias GameModel =
     , fps : List Int
     , showMinimap : Bool
     , starting : Bool
+    , stick : Maybe Stick
+    }
+
+
+{-| The on-screen joystick while a finger is held on the game (screen pixels)
+-}
+type alias Stick =
+    { id : Int
+    , origin : Vec2
+    , current : Vec2
     }
 
 
@@ -103,7 +130,19 @@ type GameMsg
     | ToggleMinimap
     | TogglePlayerList
     | RemoveMessage Int
+    | TouchStart Int Vec2
+    | TouchMove Int Vec2
+    | TouchEnd Int
+    | OpenChat
     | Noop2
+
+
+{-| A speech bubble over a player's head, shown until `until` (Time.now millis)
+-}
+type alias Bubble =
+    { message : String
+    , until : Int
+    }
 
 
 type Message

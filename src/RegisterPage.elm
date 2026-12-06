@@ -179,16 +179,17 @@ viewStrength { strength } =
 
 characterPicker selected =
     div [ class "characterPicker" ]
-        (h2 [] [ text "Choose your appearance" ]
-            :: (Character.skinList
-                    |> List.map
-                        (\skin ->
-                            Html.button
-                                [ classList [ ( "character", True ), ( "selected", selected == Just skin ) ]
-                                , style "background-image" ("url(" ++ Character.url skin ++ ")")
-                                , onClick (SelectedCharacter skin)
-                                ]
-                                []
-                        )
-               )
-        )
+        [ h2 [] [ text "Choose your appearance" ]
+        , div [ class "characterGrid" ]
+            (Character.skinList
+                |> List.map
+                    (\skin ->
+                        Html.button
+                            [ classList [ ( "character", True ), ( "selected", selected == Just skin ) ]
+                            , style "background-image" ("url(" ++ Character.url skin ++ ")")
+                            , onClick (SelectedCharacter skin)
+                            ]
+                            []
+                    )
+            )
+        ]

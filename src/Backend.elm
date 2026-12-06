@@ -1,10 +1,12 @@
 module Backend exposing (app)
 
+import Account exposing (Account)
 import Character exposing (Character)
 import Dict
 import Env
 import Lamdera exposing (ClientId, SessionId)
 import List.Extra as List
+import Task
 import Types exposing (..)
 import World
 
@@ -13,7 +15,7 @@ app =
     Lamdera.backend
         { init = init
         , update = update
-        , subscriptions = \m -> Sub.none
+        , subscriptions = \_ -> Lamdera.onConnect ClientConnected
         , updateFromFrontend = updateFromFrontend
         }
 
@@ -22,6 +24,7 @@ init : ( BackendModel, Cmd BackendMsg )
 init =
     ( { accounts = []
       , chunks = Dict.empty
+      , sessions = Dict.empty
       }
     , Cmd.none
     )
@@ -32,6 +35,74 @@ update msg model =
     case msg of
         BNoop ->
             ( model, Cmd.none )
+
+        PregenerateChunks [] ->
+            ( model, Cmd.none )
+
+        PregenerateChunks (( x, y ) :: rest) ->
+            -- one chunk per message, so player messages get handled in between
+            ( if Dict.member ( x, y ) model.chunks then
+                model
+
+              else
+                { model | chunks = Dict.insert ( x, y ) (World.generateChunk x y) model.chunks }
+            , pregenerate rest
+            )
+
+        ClientConnected sessionId clientId ->
+            -- log the browser back in if it has logged in before (the session is a 30 day cookie)
+            case
+                Dict.get sessionId model.sessions
+                    |> Maybe.andThen (\username -> List.find (\a -> a.username == username) model.accounts)
+            of
+                Just account ->
+                    logIn sessionId clientId account model
+
+                Nothing ->
+                    ( model, Lamdera.sendToFrontend clientId NotLoggedIn )
+
+
+{-| Connect the account to this client and remember the session, then send the
+account to the client and tell everyone else. Adds the account if it's new.
+-}
+logIn : SessionId -> ClientId -> Account -> BackendModel -> ( BackendModel, Cmd BackendMsg )
+logIn sessionId clientId account model =
+    let
+        account_ =
+            { account | loggedIn = Just clientId }
+
+        isThis a =
+            a.username == account.username
+
+        others =
+            model.accounts
+                |> List.filterMap
+                    (\a ->
+                        if a.loggedIn == Nothing || isThis a then
+                            Nothing
+
+                        else
+                            Just ( a.username, a.character )
+                    )
+                |> Dict.fromList
+
+        notifyOthers =
+            model.accounts
+                |> List.filter (not << isThis)
+                |> List.filterMap .loggedIn
+                |> List.map (\id -> Lamdera.sendToFrontend id (OtherLoggedIn account.username))
+    in
+    ( { model
+        | accounts =
+            if List.any isThis model.accounts then
+                List.setIf isThis account_ model.accounts
+
+            else
+                account_ :: model.accounts
+        , sessions = Dict.insert sessionId account.username model.sessions
+      }
+    , Cmd.batch (Lamdera.sendToFrontend clientId (LoggedIn account_ others) :: notifyOthers)
+    )
 
 
 updateFromFrontend : SessionId -> ClientId -> ToBackend -> BackendModel -> ( BackendModel, Cmd BackendMsg )
@@ -44,82 +115,22 @@ updateFromFrontend sessionId clientId msg model =
             else
                 case Character.create skin of
                     Just character ->
-                        let
-                            account =
-                                { username = username
-                                , passwordHash = passwordHash
-                                , character = character
-                                , loggedIn = Just clientId
-                                }
-
-                            others =
-                                model.accounts
-                                    |> List.filterMap
-                                        (\a ->
-                                            if a.loggedIn == Nothing then
-                                                Nothing
-
-                                            else
-                                                Just ( a.username, a.character )
-                                        )
-                                    |> Dict.fromList
-
-                            notifyOthers =
-                                model.accounts
-                                    |> List.filterMap .loggedIn
-                                    |> List.map
-                                        (\id ->
-                                            Lamdera.sendToFrontend id (OtherLoggedIn account.username)
-                                        )
-                        in
-                        ( { model
-                            | accounts = account :: model.accounts
-                          }
-                        , Cmd.batch <|
-                            Lamdera.sendToFrontend clientId (LoggedIn account others)
-                                :: notifyOthers
-                        )
+                        logIn sessionId
+                            clientId
+                            { username = username
+                            , passwordHash = passwordHash
+                            , character = character
+                            , loggedIn = Nothing
+                            }
+                            model
 
                     Nothing ->
                         ( model, Cmd.none )
 
         Login username passwordHash ->
-            let
-                match a =
-                    a.username == username && a.passwordHash == passwordHash
-            in
-            case List.find match model.accounts of
+            case List.find (\a -> a.username == username && a.passwordHash == passwordHash) model.accounts of
                 Just account ->
-                    let
-                        account_ =
-                            { account | loggedIn = Just clientId }
-
-                        others =
-                            model.accounts
-                                |> List.filterMap
-                                    (\a ->
-                                        if a.loggedIn == Nothing || a.username == account.username then
-                                            Nothing
-
-                                        else
-                                            Just ( a.username, a.character )
-                                    )
-                                |> Dict.fromList
-
-                        notifyOthers =
-                            model.accounts
-                                |> List.filterMap .loggedIn
-                                |> List.filter (\id -> id /= clientId)
-                                |> List.map
-                                    (\id ->
-                                        Lamdera.sendToFrontend id (OtherLoggedIn account.username)
-                                    )
-                    in
-                    ( { model | accounts = List.setIf match account_ model.accounts }
-                    , Cmd.batch <|
-                        Lamdera.sendToFrontend clientId (LoggedIn account_ others)
-                            :: notifyOthers
-                    )
+                    logIn sessionId clientId account model
 
                 Nothing ->
                     ( model, Lamdera.sendToFrontend clientId WrongUsernameOrPassword )
@@ -153,7 +164,12 @@ updateFromFrontend sessionId clientId msg model =
         GetChunk x y ->
             case Dict.get ( x, y ) model.chunks of
                 Just chunk ->
-                    ( model, Lamdera.sendToFrontend clientId (ChunkResponse x y chunk) )
+                    ( model
+                    , Cmd.batch
+                        [ Lamdera.sendToFrontend clientId (ChunkResponse x y chunk)
+                        , pregenerate (missingNeighbors x y model)
+                        ]
+                    )
 
                 Nothing ->
                     let
@@ -166,7 +182,10 @@ updateFromFrontend sessionId clientId msg model =
 
                         Env.Production ->
                             { model | chunks = Dict.insert ( x, y ) chunk model.chunks }
-                    , Lamdera.sendToFrontend clientId (ChunkResponse x y chunk)
+                    , Cmd.batch
+                        [ Lamdera.sendToFrontend clientId (ChunkResponse x y chunk)
+                        , pregenerate (missingNeighbors x y model)
+                        ]
                     )
 
         SendMessage message ->
@@ -190,3 +209,30 @@ updateFromFrontend sessionId clientId msg model =
                 Nothing ->
                     Cmd.none
             )
+
+
+{-| The chunks around a requested one that haven't been generated yet. Generating
+them ahead of time means they're ready by the time a player walks into them, so
+they pop in sooner. Development mode doesn't store chunks, so there it's none.
+-}
+missingNeighbors : Int -> Int -> BackendModel -> List ( Int, Int )
+missingNeighbors x y model =
+    case Env.mode of
+        Env.Development ->
+            []
+
+        Env.Production ->
+            List.range (x - 1) (x + 1)
+                |> List.concatMap (\nx -> List.range (y - 1) (y + 1) |> List.map (Tuple.pair nx))
+                |> List.filter (\coords -> coords /= ( x, y ) && not (Dict.member coords model.chunks))
+
+
+{-| Generate the given chunks one at a time, each in its own update
+-}
+pregenerate : List ( Int, Int ) -> Cmd BackendMsg
+pregenerate chunks =
+    if List.isEmpty chunks then
+        Cmd.none
+
+    else
+        Task.perform (\_ -> PregenerateChunks chunks) (Task.succeed ())

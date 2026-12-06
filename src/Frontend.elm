@@ -1,25 +1,29 @@
 module Frontend exposing (app, init)
 
 import AltMath.Vector2 exposing (Vec2)
-import Character
+import Browser.Events
 import Chunk exposing (Request(..))
 import Dict exposing (Dict)
-import Env
 import FontAwesome.Solid as Solid
 import FontAwesome.Styles
 import GamePage
-import Hash
 import Html exposing (..)
 import Html.Attributes exposing (..)
+import Html.Events exposing (onClick)
+import Json.Decode as Decode
 import Lamdera
 import LoginPage
+import Music
 import Maybe.Extra as Maybe
 import Process
+import Random
+import Sound
 import RegisterPage
 import Task
 import Time
 import Types exposing (..)
 import UI exposing (..)
+import UI.Icon as Icon
 import UI.Button as Button exposing (Action(..))
 import World
 
@@ -32,14 +36,7 @@ additional update function; updateFromBackend.
 -}
 app =
     Lamdera.frontend
-        { init =
-            \_ _ ->
-                case Env.mode of
-                    Env.Development ->
-                        devInit
-
-                    Env.Production ->
-                        init
+        { init = \_ _ -> init
         , update = update
         , updateFromBackend = updateFromBackend
         , view =
@@ -64,40 +61,36 @@ app =
 
 init : ( FrontendModel, Cmd FrontendMsg )
 init =
-    ( { page = StartPage }
+    -- the backend answers the connection with LoggedIn (known session) or NotLoggedIn
+    ( { page = Connecting
+      , music = Nothing
+      , muted = False
+      , showCredits = False
+      }
     , Cmd.none
     )
 
 
 subscriptions : FrontendModel -> Sub FrontendMsg
 subscriptions model =
-    case model.page of
-        GamePage gameModel ->
-            Sub.map GameMsg (GamePage.subscriptions gameModel)
+    Sub.batch
+        [ Sound.loadedMuted LoadedMuted
+        , case model.page of
+            GamePage gameModel ->
+                Sub.map GameMsg (GamePage.subscriptions gameModel)
 
-        _ ->
+            _ ->
+                Sub.none
+        , if model.music == Nothing then
+            -- browsers only allow sound after the user has interacted with the page
+            Sub.batch
+                [ Browser.Events.onMouseDown (Decode.succeed StartMusic)
+                , Browser.Events.onKeyDown (Decode.succeed StartMusic)
+                ]
+
+          else
             Sub.none
-
-
-devInit : ( FrontendModel, Cmd FrontendMsg )
-devInit =
-    case Character.create 5 of
-        Just char ->
-            updateFromBackend
-                (LoggedIn
-                    { username = ""
-                    , loggedIn = Nothing
-                    , passwordHash = Hash.fromString ""
-                    , character = { char | coords = { x = 10 ^ 0, y = 0 } }
-                    }
-                    Dict.empty
-                )
-                { page = StartPage }
-
-        Nothing ->
-            ( { page = StartPage }
-            , Cmd.none
-            )
+        ]
 
 
 {-| This is the normal frontend update function. It handles all messages that can occur on the frontend.
@@ -120,6 +113,30 @@ update msg model =
         ( GameMsg submsg, GamePage submodel ) ->
             GamePage.update submsg submodel |> with GameMsg GamePage model
 
+        ( StartMusic, _ ) ->
+            ( model
+            , if model.music == Nothing then
+                Random.generate PlayTrack (Music.next Nothing)
+
+              else
+                Cmd.none
+            )
+
+        ( PlayTrack i, _ ) ->
+            ( { model | music = Just i }, Cmd.none )
+
+        ( TrackEnded, _ ) ->
+            ( model, Random.generate PlayTrack (Music.next model.music) )
+
+        ( ToggleMute, _ ) ->
+            ( { model | muted = not model.muted }, Sound.setMuted (not model.muted) )
+
+        ( LoadedMuted muted, _ ) ->
+            ( { model | muted = muted }, Cmd.none )
+
+        ( ToggleCredits, _ ) ->
+            ( { model | showCredits = not model.showCredits }, Cmd.none )
+
         ( GotoLogin, _ ) ->
             ( { model | page = LoginPage LoginPage.init }, Cmd.none )
 
@@ -137,22 +154,45 @@ with msg page model =
 
 updateFromBackend : ToFrontend -> FrontendModel -> ( FrontendModel, Cmd FrontendMsg )
 updateFromBackend msg model =
+    let
+        ( newModel, cmd ) =
+            updateFromBackend_ msg model
+    in
+    case model.page of
+        Connecting ->
+            -- the first answer from the backend: the JS side is set up by now, so
+            -- ask it for the saved mute setting
+            ( newModel, Cmd.batch [ cmd, Sound.getMuted () ] )
+
+        _ ->
+            ( newModel, cmd )
+
+
+updateFromBackend_ : ToFrontend -> FrontendModel -> ( FrontendModel, Cmd FrontendMsg )
+updateFromBackend_ msg model =
     case ( msg, model.page ) of
+        ( LoggedIn _ _, GamePage _ ) ->
+            -- reconnected after a network drop: the game is already running
+            ( model, Cmd.none )
+
         ( LoggedIn account others, _ ) ->
             ( model, Task.perform (GotTime account others) Time.now )
 
+        ( NotLoggedIn, Connecting ) ->
+            ( { model | page = StartPage }, Cmd.none )
+
         ( WrongUsernameOrPassword, LoginPage loginModel ) ->
-            ( { page = LoginPage { loginModel | failed = True } }, Cmd.none )
+            ( { model | page = LoginPage { loginModel | failed = True } }, Cmd.none )
 
         ( CheckNameResponse exists, RegisterPage registerModel ) ->
             if exists then
-                ( { page = RegisterPage { registerModel | failed = True } }, Cmd.none )
+                ( { model | page = RegisterPage { registerModel | failed = True } }, Cmd.none )
 
             else
-                ( { page = RegisterPage { registerModel | characterPicker = True } }, Cmd.none )
+                ( { model | page = RegisterPage { registerModel | characterPicker = True } }, Cmd.none )
 
         ( UsernameAlreadyExists, RegisterPage registerModel ) ->
-            ( { page = RegisterPage { registerModel | failed = True } }, Cmd.none )
+            ( { model | page = RegisterPage { registerModel | failed = True } }, Cmd.none )
 
         ( UpdateOtherPlayer username character, GamePage memory ) ->
             ( { model
@@ -182,10 +222,12 @@ updateFromBackend msg model =
             ( { model
                 | page =
                     GamePage
-                        { game
-                            | messages = ( game.messageI, message ) :: game.messages |> List.take 10
-                            , messageI = game.messageI + 1
-                        }
+                        (GamePage.addBubble message
+                            { game
+                                | messages = ( game.messageI, message ) :: game.messages |> List.take 10
+                                , messageI = game.messageI + 1
+                            }
+                        )
               }
             , Process.sleep 30000 |> Task.perform (\_ -> GameMsg (RemoveMessage game.messageI))
             )
@@ -209,18 +251,65 @@ updateFromBackend msg model =
 view : FrontendModel -> Html FrontendMsg
 view model =
     main_ []
-        [ case model.page of
-            LoginPage loginmodel ->
-                LoginPage.view loginmodel |> Html.map LoginMsg
+        [ if model.showCredits then
+            -- instead of the page, so the start menu doesn't show through
+            modal (Just ToggleCredits)
+                [ Music.credits
+                , Button.secondary
+                    { action = Enabled ToggleCredits
+                    , text = "Back"
+                    , icon = Just Solid.arrowLeft
+                    , attrs = []
+                    }
+                ]
 
-            RegisterPage regmodel ->
-                RegisterPage.view regmodel |> Html.map RegisterMsg
+          else
+            case model.page of
+                LoginPage loginmodel ->
+                    LoginPage.view loginmodel |> Html.map LoginMsg
 
-            GamePage gamemodel ->
-                GamePage.view gamemodel |> Html.map GameMsg
+                RegisterPage regmodel ->
+                    RegisterPage.view regmodel |> Html.map RegisterMsg
 
-            StartPage ->
-                startView
+                GamePage gamemodel ->
+                    GamePage.view GameMsg [ muteButton model ] gamemodel
+
+                StartPage ->
+                    startView
+
+                Connecting ->
+                    text ""
+        , Music.player { track = model.music, muted = model.muted, ended = TrackEnded }
+        , case model.page of
+            GamePage _ ->
+                -- the game page shows it with its own buttons
+                text ""
+
+            _ ->
+                muteButton model
+        ]
+
+
+muteButton : FrontendModel -> Html FrontendMsg
+muteButton model =
+    button
+        [ class "uiButton muteButton"
+        , onClick ToggleMute
+        , title
+            (if model.muted then
+                "Unmute sound"
+
+             else
+                "Mute sound"
+            )
+        ]
+        [ Icon.view []
+            (if model.muted then
+                Solid.volumeMute
+
+             else
+                Solid.volumeUp
+            )
         ]
 
 
@@ -237,6 +326,12 @@ startView =
             { action = Enabled GotoRegister
             , text = "Register"
             , icon = Just Solid.userPlus
+            , attrs = []
+            }
+        , Button.secondary
+            { action = Enabled ToggleCredits
+            , text = "Music credits"
+            , icon = Just Solid.music
             , attrs = []
             }
         ]

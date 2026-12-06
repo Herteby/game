@@ -40,28 +40,30 @@ generateChunk x y =
 
         cells =
             neighborhoods matrix
+
+        objects =
+            List.range 0 (size - 1)
+                |> List.map
+                    (\i ->
+                        List.range 0 (size - 1)
+                            |> List.map
+                                (\j ->
+                                    Matrix.get (i + 1) (j + 1) matrix
+                                        |> Maybe.andThen
+                                            (\( t, env ) ->
+                                                Random.step (Object.generator t env) env.seed
+                                                    |> Tuple.first
+                                            )
+                                )
+                    )
     in
     { textures =
         Terrain.list
             |> List.filter (\t -> t == Beach || List.member t present)
             |> List.map (\t -> ( t, tilemap cells t ))
     , terrain = matrix2
-    , objects =
-        List.range 0 (size - 1)
-            |> List.map
-                (\i ->
-                    List.range 0 (size - 1)
-                        |> List.map
-                            (\j ->
-                                Matrix.get (i + 1) (j + 1) matrix
-                                    |> Maybe.andThen
-                                        (\( t, env ) ->
-                                            Random.step (Object.generator t env) env.seed
-                                                |> Tuple.first
-                                        )
-                            )
-                )
-    , minimap = Minimap.chunkImage matrix2
+    , objects = objects
+    , minimap = Minimap.chunkImage (Matrix.toLists matrix2) objects
     }
 
 
@@ -296,14 +298,14 @@ cellFromCoords x y =
                 , temp = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable2 fx fy
                 , humidity = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable fx fy
                 , foliage = 0
-                , volcanism = Simplex.fractal2d { steps = 6, stepSize = 4, persistence = 2, scale = 2 } permTable2 fx fy
+                , volcanism = volcanismAt x y
                 , seed = seed
                 , x = x
                 , y = y
                 }
 
             terrain =
-                generate env
+                separateFromVolcanic env (generate env)
         in
         ( terrain
         , case terrain of
@@ -322,6 +324,49 @@ cellFromCoords x y =
             _ ->
                 env
         )
+
+
+volcanismAt : Int -> Int -> Float
+volcanismAt x y =
+    Simplex.fractal2d { steps = 6, stepSize = 4, persistence = 2, scale = 2 } permTable2 (toFloat x) (toFloat y)
+
+
+{-| Grass never touches volcanic ground: grass next to it (diagonals too) turns
+into dark dirt. The dark dirt band in `Terrain.generate` alone can be thinner
+than a tile where the volcanism changes quickly.
+-}
+separateFromVolcanic : Environment -> Terrain -> Terrain
+separateFromVolcanic env terrain =
+    let
+        isGrass =
+            case terrain of
+                Grass ->
+                    True
+
+                GrassDark ->
+                    True
+
+                GrassDry ->
+                    True
+
+                Pond ->
+                    True
+
+                _ ->
+                    False
+
+        nearVolcanic () =
+            List.any
+                (\( dx, dy ) -> volcanismAt (env.x + dx) (env.y + dy) > Terrain.volcanicThreshold)
+                [ ( -1, -1 ), ( 0, -1 ), ( 1, -1 ), ( -1, 0 ), ( 1, 0 ), ( -1, 1 ), ( 0, 1 ), ( 1, 1 ) ]
+    in
+    -- neighboring tiles differ by at most about 0.075 in volcanism, so tiles below
+    -- 0.2 can't be next to volcanic ground and skip the (slow) check
+    if isGrass && env.volcanism > 0.2 && nearVolcanic () then
+        DirtDark
+
+    else
+        terrain
 
 
 withFoliage : Environment -> Environment

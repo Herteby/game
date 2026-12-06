@@ -5,8 +5,9 @@ html
   height 100%
 
 body
-  background url("background.jpg")
-  background-size cover
+  // the same starry sky as unloaded chunks in the game
+  background #000 url("stars.png") repeat
+  background-size 512px
   image-rendering pixelated
   color $white
   margin 0
@@ -133,6 +134,34 @@ main
     padding 5px
   .chatHint 
     color rgba(255,255,255,0.6)
+
+.map
+  position fixed
+  overflow hidden
+  pointer-events none
+  &.fullscreen
+    top 0
+    left 0
+  &.corner
+    top 10px
+    right 10px
+  img
+    position absolute
+    image-rendering pixelated
+    opacity 0.8
+  // centered on a pixel corner, so they cover whole pixels
+  .marker, .markerBorder
+    position absolute
+  .marker
+    width 2px
+    height 2px
+    margin -1px 0 0 -1px
+    background $yellow
+  .markerBorder
+    width 4px
+    height 4px
+    margin -2px 0 0 -2px
+    background #000
 
 .coords 
   position fixed

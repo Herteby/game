@@ -217,8 +217,16 @@ triangle color ( vert0, vert1, vert2 ) translate scaleRotateSkew z opacity =
 {-| -}
 defaultEntitySettings : List Setting
 defaultEntitySettings =
-    [ Blend.add Blend.srcAlpha Blend.oneMinusSrcAlpha
-    , WebGL.colorMask True True True False
+    [ -- alpha is written too ("over" blending), so drawn areas cover the starry
+      -- background behind the transparent canvas
+      Blend.custom
+        { r = 0
+        , g = 0
+        , b = 0
+        , a = 0
+        , color = Blend.customAdd Blend.srcAlpha Blend.oneMinusSrcAlpha
+        , alpha = Blend.customAdd Blend.one Blend.oneMinusSrcAlpha
+        }
     , DepthTest.lessOrEqual { write = True, near = 0, far = 1 }
     ]
 

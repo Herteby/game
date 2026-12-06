@@ -273,7 +273,7 @@ render frame object =
             renderShell variant
 
         Flower color variant ->
-            renderFlower color variant
+            renderFlower frame color variant
 
 
 renderTree : Int -> TreeColor -> TreeVariant -> Shape
@@ -372,8 +372,8 @@ renderShell variant =
         |> Playground.scale 0.5
 
 
-renderFlower : FlowerColor -> FlowerVariant -> Shape
-renderFlower color variant =
+renderFlower : Int -> FlowerColor -> FlowerVariant -> Shape
+renderFlower frame color variant =
     let
         row =
             case color of
@@ -406,4 +406,5 @@ renderFlower color variant =
                 F4 ->
                     3
     in
-    Playground.tile 32 32 "/objects/flowers.png" (row * 4 + column)
+    -- flowersAnimated.png (tools/animate.py) has the 4 wind frames stacked vertically
+    Playground.tile 32 32 "/objects/flowersAnimated.png" ((frame * 5 + row) * 4 + column)

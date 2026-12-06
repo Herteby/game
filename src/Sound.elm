@@ -32,42 +32,48 @@ footstep step terrain =
         Just name ->
             playSound
                 { url = "/sounds/footstep_" ++ name ++ "_00" ++ String.fromInt (modBy 5 (step * 2)) ++ ".mp3"
-                , volume = 0.5
+                , volume =
+                    if name == "sand" then
+                        -- the sand recording is louder than the others
+                        0.05
+
+                    else
+                        0.1
                 }
 
         Nothing ->
             Cmd.none
 
 
-{-| Which footstep sounds to use. There are no sand or dirt sounds yet, so those
-use grass.
+{-| Which footstep sounds to use (from the "Free Footsteps Pack", made by
+tools/footsteps.sh)
 -}
 surface : Terrain -> Maybe String
 surface terrain =
     case terrain of
         Grass ->
-            Just "grass"
+            Just "forest"
 
         GrassDark ->
-            Just "grass"
+            Just "forest"
 
         GrassDry ->
-            Just "grass"
+            Just "forest"
 
         Pond ->
-            Just "grass"
+            Just "forest"
 
         Beach ->
-            Just "grass"
+            Just "sand"
 
         GravelBeach ->
-            Just "concrete"
+            Just "gravel"
 
         Dirt ->
-            Just "grass"
+            Just "gravel"
 
         DirtDark ->
-            Just "grass"
+            Just "gravel"
 
         Snow ->
             Just "snow"

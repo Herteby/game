@@ -1,40 +1,43 @@
 module Minimap exposing (..)
 
 import AltMath.Vector2 exposing (Vec2)
+import Array
 import Chunk exposing (Chunk, Request(..))
 import Dict exposing (Dict)
+import Html exposing (Html, div, img)
+import Html.Attributes exposing (class, src, style)
+import Html.Keyed
+import List.Extra as List
+import Maybe.Extra as Maybe
+import Object exposing (Object(..), TreeColor(..))
 import Png
-import Matrix exposing (Matrix)
-import Playground
 import Terrain exposing (Terrain(..))
 
 
 {-| The map, one pixel per tile, centered on the player, with a 2x2 yellow
-marker with a black border for every player (including ourselves). Everything is
-snapped to the screen's pixel grid so the map and markers stay sharp.
+marker with a black border for every player (including ourselves). Used both as
+the full screen map and as the small one in the corner. It's HTML rather than part
+of the WebGL scene, so the box clips the chunk images, and every position is
+rounded to whole pixels so the map and markers stay sharp. Unloaded chunks are
+left transparent.
 -}
-render : Playground.Screen -> Vec2 -> List Vec2 -> Dict ( Int, Int ) (Request Chunk) -> Playground.Shape
-render screen center players chunks =
+view : { width : Int, height : Int, fullscreen : Bool } -> Vec2 -> List Vec2 -> Dict ( Int, Int ) (Request Chunk) -> Html msg
+view box center players chunks =
     let
-        -- (0, 0) is the screen center, which is a pixel corner when the size is even
-        -- and a pixel center when it is odd
-        snap size =
-            if modBy 2 (round size) == 0 then
-                0
-
-            else
-                0.5
+        px n =
+            String.fromInt n ++ "px"
 
         toMap coords =
-            ( toFloat (round (coords.x / tileSize)), toFloat (round (coords.y / tileSize)) )
+            ( round (coords.x / tileSize), round (coords.y / tileSize) )
 
         ( cx, cy ) =
             toMap center
 
-        -- shift from map pixels to screen position (the renderer misplaces shapes
-        -- inside a moved group, so every shape gets its final position directly)
-        ( ox, oy ) =
-            ( snap screen.width - cx, snap screen.height - cy )
+        -- position inside the box of a map pixel (y points up on the map)
+        pos ( x, y ) =
+            [ style "left" (px (box.width // 2 + x - cx))
+            , style "top" (px (box.height // 2 - y + cy))
+            ]
 
         terrain =
             chunks
@@ -46,31 +49,40 @@ render screen center players chunks =
                                 Nothing
 
                             Done chunk_ ->
-                                Playground.image 64 64 chunk_.minimap
-                                    |> Playground.move
-                                        (toFloat x * 64 + ox)
-                                        (toFloat y * 64 + oy)
-                                    |> Playground.fade 0.8
-                                    |> Just
+                                -- a chunk image is centered on (x * 64, y * 64)
+                                Just
+                                    ( String.fromInt x ++ "," ++ String.fromInt y
+                                    , img (src chunk_.minimap :: pos ( x * 64 - 32, y * 64 + 32 )) []
+                                    )
                     )
 
-        -- even sized squares centered on a pixel corner, so they cover whole pixels
-        marker color size coords =
-            let
-                ( x, y ) =
-                    toMap coords
-            in
-            Playground.square color size
-                |> Playground.move (x + ox) (y + oy)
+        marker name i coords =
+            ( name ++ String.fromInt i, div (class name :: pos (toMap coords)) [] )
 
         -- all borders first, so overlapping markers don't cover each other's yellow
-        borders =
-            List.map (marker Playground.black 4) players
-
         markers =
-            List.map (marker Playground.yellow 2) players
+            List.indexedMap (marker "markerBorder") players
+                ++ List.indexedMap (marker "marker") players
     in
-    Playground.group (terrain ++ borders ++ markers)
+    Html.Keyed.node "div"
+        [ class
+            (if box.fullscreen then
+                "map fullscreen"
+
+             else
+                "map corner"
+            )
+        , style "width" (px box.width)
+        , style "height" (px box.height)
+        ]
+        (terrain ++ markers)
+
+
+{-| Width and height of the corner map in pixels
+-}
+cornerSize : Int
+cornerSize =
+    160
 
 
 {-| World pixels per tile, and so per map pixel
@@ -80,16 +92,76 @@ tileSize =
     16
 
 
-chunkImage : Matrix Terrain -> String
-chunkImage =
-    Matrix.map tileColor
-        >> Matrix.transpose
-        >> Matrix.toLists
-        >> List.drop 1
-        >> List.take 64
-        >> List.map (List.drop 1 >> List.take 64)
-        >> List.reverse
-        >> Png.rgb
+{-| The map image of a chunk, from its terrain and objects (both with the one
+tile border, indexed [x][y]). Trees show as 3x3 squares in their own color, and
+thanks to the border, trees just outside the chunk reach into its edge pixels.
+-}
+chunkImage : List (List Terrain) -> List (List (Maybe Object)) -> String
+chunkImage terrain objects =
+    let
+        treeColors =
+            objects
+                |> List.map (List.map (Maybe.andThen objectColor) >> Array.fromList)
+                |> Array.fromList
+
+        treeAt x y =
+            Array.get x treeColors
+                |> Maybe.andThen (Array.get y)
+                |> Maybe.andThen identity
+
+        -- the tree on this tile first, then the ones around it
+        treeNear x y =
+            treeAt x y
+                |> Maybe.orElseLazy
+                    (\() ->
+                        [ ( -1, -1 ), ( 0, -1 ), ( 1, -1 ), ( -1, 0 ), ( 1, 0 ), ( -1, 1 ), ( 0, 1 ), ( 1, 1 ) ]
+                            |> List.filterMap (\( dx, dy ) -> treeAt (x + dx) (y + dy))
+                            |> List.head
+                    )
+    in
+    terrain
+        |> List.indexedMap
+            (\x ->
+                List.indexedMap
+                    (\y t ->
+                        treeNear x y
+                            |> Maybe.withDefault (tileColor t)
+                    )
+            )
+        -- rows from the top
+        |> List.transpose
+        |> List.drop 1
+        |> List.take 64
+        |> List.map (List.drop 1 >> List.take 64)
+        |> List.reverse
+        |> Png.rgb
+
+
+{-| Map colors of the objects worth showing (sampled from the sprites)
+-}
+objectColor : Object -> Maybe Int
+objectColor object =
+    case object of
+        Tree Green _ ->
+            Just 0x225E10FF
+
+        Tree Yellow _ ->
+            Just 0x816E00FF
+
+        Tree Orange _ ->
+            Just 0xB35100FF
+
+        Conifer _ _ ->
+            Just 0x0C2D2BFF
+
+        DeadTree _ ->
+            Just 0x3A2912FF
+
+        Shell _ ->
+            Nothing
+
+        Flower _ _ ->
+            Nothing
 
 
 tileColor : Terrain -> number

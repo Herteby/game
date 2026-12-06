@@ -202,10 +202,14 @@ update msg model =
               }
             , Cmd.batch [ cmd_, cmd__, footstep ]
             )
-                |> andThen (checkChunk cx cy)
-                |> andThen (checkChunk (cx + 1) cy)
-                |> andThen (checkChunk cx (cy + 1))
-                |> andThen (checkChunk (cx + 1) (cy + 1))
+                -- the 4x4 chunks around the player: (cx, cy) to (cx + 1, cy + 1) are the
+                -- four the player is between, plus a ring around them for the minimap
+                |> (\result ->
+                        List.foldl
+                            (\( dx, dy ) -> andThen (checkChunk (cx + dx) (cy + dy)))
+                            result
+                            loadedOffsets
+                   )
                 |> andThen setTotalToLoad
 
         ChatInput message ->
@@ -275,6 +279,16 @@ andThen fn ( model, cmd ) =
     fn model |> Tuple.mapSecond (\cmd_ -> Cmd.batch [ cmd, cmd_ ])
 
 
+loadedOffsets : List ( Int, Int )
+loadedOffsets =
+    -- the four nearest first, so they arrive first
+    [ ( 0, 0 ), ( 1, 0 ), ( 0, 1 ), ( 1, 1 ) ]
+        ++ (List.range -1 2
+                |> List.concatMap (\dx -> List.range -1 2 |> List.map (Tuple.pair dx))
+                |> List.filter (\( dx, dy ) -> dx < 0 || dx > 1 || dy < 0 || dy > 1)
+           )
+
+
 checkChunk x y model =
     if Dict.get ( x, y ) model.chunks == Nothing then
         ( { model | chunks = Dict.insert ( x, y ) Pending model.chunks }
@@ -319,7 +333,7 @@ view toMsg extraButtons model =
                 calculateRemaining model
 
             toLoad =
-                Set.size model.totalToLoad + 4
+                Set.size model.totalToLoad + List.length loadedOffsets
         in
         loadingBar toLoad (toLoad - remaining)
 
@@ -346,9 +360,20 @@ gameView model =
                  , Attributes.height (round model.screen.height)
                  , class "gameCanvas"
                  ]
+                    ++ starsBackground model
                     ++ touchEvents
                 )
                 model.entities
+            , Minimap.view
+                (if model.showMinimap then
+                    { width = round model.screen.width, height = round model.screen.height, fullscreen = True }
+
+                 else
+                    { width = Minimap.cornerSize, height = Minimap.cornerSize, fullscreen = False }
+                )
+                model.player.coords
+                (model.player.coords :: List.map Tuple.second (Dict.values model.others))
+                model.chunks
             , joystick model.stick
             , info model
             , namePlates (zoomLevel model.keyboard) model.player model.others
@@ -365,7 +390,28 @@ webGLOption : List WebGL.Option
 webGLOption =
     [ WebGL.alpha True
     , WebGL.depth 1
-    , WebGL.clearColor 1 1 1 1
+    , WebGL.clearColor 0 0 0 0
+    ]
+
+
+{-| The canvas is cleared to transparent, so unloaded chunks show this starry
+sky (public/stars.png, made by tools/stars.py). It scrolls at half speed, like
+something far away.
+-}
+starsBackground : GameModel -> List (Html.Attribute msg)
+starsBackground model =
+    let
+        zoom =
+            zoomLevel model.keyboard
+
+        px n =
+            String.fromInt (round n) ++ "px"
+    in
+    [ style "background" "#000 url(/stars.png) repeat"
+    , style "image-rendering" "pixelated"
+    , style "background-size" (px (256 * zoom))
+    , style "background-position"
+        (px (-model.player.coords.x * zoom / 2) ++ " " ++ px (model.player.coords.y * zoom / 2))
     ]
 
 
@@ -713,13 +759,6 @@ render game =
         |> Playground.group
         |> Playground.scale zoom
         |> Playground.move (negate game.player.coords.x * zoom) (negate game.player.coords.y * zoom)
-    , if game.showMinimap then
-        Minimap.render game.screen game.player.coords
-            (game.player.coords :: List.map Tuple.second (Dict.values game.others))
-            game.chunks
-
-      else
-        Playground.square Playground.black 0
     ]
 
 

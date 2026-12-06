@@ -44,7 +44,7 @@ generate { height, temp, humidity, volcanism } =
     else if volcanism > 0.45 && height > 0.1 then
         Magma
 
-    else if volcanism > 0.3 then
+    else if volcanism > volcanicThreshold then
         Volcanic
 
     else if volcanism > 0.29 && height > 0.12 then
@@ -75,6 +75,13 @@ generate { height, temp, humidity, volcanism } =
 
     else
         Grass
+
+
+{-| Above this volcanism the ground is volcanic
+-}
+volcanicThreshold : Float
+volcanicThreshold =
+    0.3
 
 
 {-| Below this temperature beaches are gravel (snow starts at -0.2)

@@ -212,6 +212,55 @@ def lean_sprite(sprite, rigid, frame, phase):
     return out
 
 
+def sway_flowers(sprite, frame):
+    """Each flower (a connected group of pixels) sways its top half with the grass
+    (GUST) while its base stays put."""
+    w, h = sprite.size
+    src = sprite.load()
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    opx = out.load()
+    seen = set()
+    moving = []
+    for y0 in range(h):
+        for x0 in range(w):
+            if (x0, y0) in seen or src[x0, y0][3] == 0:
+                continue
+            group, todo = [], [(x0, y0)]
+            seen.add((x0, y0))
+            while todo:
+                x, y = todo.pop()
+                group.append((x, y))
+                for nx, ny in [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]:
+                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen and src[nx, ny][3] > 0:
+                        seen.add((nx, ny))
+                        todo.append((nx, ny))
+            top = min(y for _, y in group)
+            bottom = max(y for _, y in group)
+            for x, y in group:
+                if bottom - y >= (bottom - top) * 0.45:
+                    moving.append((x, y))
+                else:
+                    opx[x, y] = src[x, y]
+    shift = GUST[frame]
+    for x, y in moving:
+        if 0 <= x + shift < w:
+            opx[x + shift, y] = src[x, y]
+    return out
+
+
+def flowers():
+    src = Image.open(PUBLIC / "objects" / "flowers.png").convert("RGBA")
+    w, h = src.size
+    sheet = Image.new("RGBA", (w, h * FRAMES), (0, 0, 0, 0))
+    for y in range(0, h, 32):
+        for x in range(0, w, 32):
+            sprite = src.crop((x, y, x + 32, y + 32))
+            for frame in range(FRAMES):
+                sheet.paste(sway_flowers(sprite, frame), (x, frame * h + y))
+    sheet.save(PUBLIC / "objects" / "flowersAnimated.png")
+    print("wrote flowers")
+
+
 def trees():
     for name, cfg in TREES.items():
         src = Image.open(PUBLIC / "objects" / f"{name}.png").convert("RGBA")
@@ -230,10 +279,13 @@ def trees():
 
 
 def main():
-    # optional names on the command line limit it to those tilesets (and skip the trees)
+    # optional names on the command line limit it to those tilesets (and skip the
+    # trees); "flowers" does just the flowers
     only = sys.argv[1:]
     if not only:
         trees()
+    if not only or "flowers" in only:
+        flowers()
     for name, cfg in SETS.items():
         if only and name not in only:
             continue

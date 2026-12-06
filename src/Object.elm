@@ -218,14 +218,50 @@ none =
     Random.constant Nothing
 
 
-render : Object -> Shape
-render object =
+isObstacle : Object -> Bool
+isObstacle object =
+    case object of
+        Tree _ _ ->
+            True
+
+        Conifer _ _ ->
+            True
+
+        DeadTree _ ->
+            True
+
+        Shell _ ->
+            False
+
+        Flower _ _ ->
+            False
+
+
+{-| Objects lying on the ground, always drawn beneath characters
+-}
+isFlat : Object -> Bool
+isFlat object =
+    case object of
+        Shell _ ->
+            True
+
+        Flower _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| `frame` is the wind animation frame (0-3), see Terrain.windFrame
+-}
+render : Int -> Object -> Shape
+render frame object =
     case object of
         Tree color variant ->
-            renderTree color variant
+            renderTree frame color variant
 
         Conifer variant snow ->
-            renderConifer variant snow
+            renderConifer frame variant snow
 
         DeadTree variant ->
             renderDeadTree variant
@@ -237,8 +273,8 @@ render object =
             renderFlower color variant
 
 
-renderTree : TreeColor -> TreeVariant -> Shape
-renderTree color variant =
+renderTree : Int -> TreeColor -> TreeVariant -> Shape
+renderTree frame color variant =
     let
         row =
             case color of
@@ -265,12 +301,13 @@ renderTree color variant =
                 T4 ->
                     3
     in
-    Playground.tile 96 128 "/objects/trees.png" (row * 4 + column)
+    -- 5 trees per row, 3 colors, 4 wind frames stacked vertically
+    Playground.tile 96 128 "/objects/treesAnimated.png" ((frame * 3 + row) * 5 + column)
         |> Playground.moveUp (3 * 16)
 
 
-renderConifer : ConiferSnow -> ConiferVariant -> Shape
-renderConifer snow variant =
+renderConifer : Int -> ConiferSnow -> ConiferVariant -> Shape
+renderConifer frame snow variant =
     let
         row =
             case snow of
@@ -297,7 +334,8 @@ renderConifer snow variant =
                 C5 ->
                     4
     in
-    Playground.tile 96 160 "/objects/conifers.png" (row * 5 + column)
+    -- 5 conifers per row, with/without snow, 4 wind frames stacked vertically
+    Playground.tile 96 160 "/objects/conifersAnimated.png" ((frame * 2 + row) * 5 + column)
         |> Playground.moveUp (4 * 16)
 
 

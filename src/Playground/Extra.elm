@@ -1,6 +1,6 @@
 module Playground.Extra exposing
     ( tile, sprite
-    , tilemap
+    , tilemap, animatedTilemap
     )
 
 {-|
@@ -13,7 +13,7 @@ module Playground.Extra exposing
 
 # Batch renders
 
-@docs tilemap
+@docs tilemap, animatedTilemap
 
 -}
 
@@ -178,6 +178,14 @@ More details about this rendering technique can be found in [Brandon Jones’ bl
 tilemap : Float -> Float -> String -> String -> Shape
 tilemap =
     Tilemap.tilemap
+
+
+{-| A `tilemap` whose tileset has `frames` animation frames side by side; `frame` picks one.
+With `wave` > 0 the frame is delayed by one for every `wave` tile columns.
+-}
+animatedTilemap : { frames : Int, frame : Int, wave : Float } -> Float -> Float -> String -> String -> Shape
+animatedTilemap =
+    Tilemap.animatedTilemap
 
 
 size : WebGL.Texture.Texture -> Math.Vector2.Vec2

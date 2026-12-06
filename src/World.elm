@@ -1,7 +1,9 @@
 module World exposing (..)
 
-import Chunk exposing (Chunk)
-import Image
+import AltMath.Vector2 exposing (Vec2)
+import Chunk exposing (Chunk, Request(..))
+import Dict exposing (Dict)
+import Png
 import List.Extra as List
 import Matrix exposing (Matrix)
 import Maybe.Extra as Maybe
@@ -20,73 +22,210 @@ chunkSize =
 generateChunk : Int -> Int -> Chunk
 generateChunk x y =
     let
-        terrain =
-            List.range (x * chunkSize) (x * chunkSize + chunkSize + 1)
-                |> List.map
-                    (\x_ ->
-                        List.range (y * chunkSize) (y * chunkSize + chunkSize + 1)
-                            |> List.map
-                                (\y_ ->
-                                    let
-                                        env =
-                                            environmentFromCoords x_ y_
-                                    in
-                                    ( generate env, env )
-                                )
-                    )
+        -- the chunk plus a one tile border on each side, for the edge tiles
+        size =
+            chunkSize + 2
 
+        -- note: Matrix indices are 1-based
         matrix =
-            terrain
-                |> Matrix.fromLists
-                |> Maybe.withDefault Matrix.empty
+            Matrix.initialize size
+                size
+                (\( i, j ) -> cellFromCoords (x * chunkSize + i - 1) (y * chunkSize + j - 1))
 
         matrix2 =
             Matrix.map Tuple.first matrix
+
+        present =
+            Matrix.toList matrix2
+
+        cells =
+            neighborhoods matrix
     in
-    { textures = List.map (\t -> ( t, tilemap matrix t )) Terrain.list
+    { textures =
+        Terrain.list
+            |> List.filter (\t -> t == Beach || List.member t present)
+            |> List.map (\t -> ( t, tilemap cells t ))
     , terrain = matrix2
     , objects =
-        terrain
+        List.range 0 (size - 1)
             |> List.map
-                (List.map
-                    (\( t, env ) ->
-                        Random.step
-                            (Object.generator t env)
-                            env.seed
-                            |> Tuple.first
-                    )
+                (\i ->
+                    List.range 0 (size - 1)
+                        |> List.map
+                            (\j ->
+                                Matrix.get (i + 1) (j + 1) matrix
+                                    |> Maybe.andThen
+                                        (\( t, env ) ->
+                                            Random.step (Object.generator t env) env.seed
+                                                |> Tuple.first
+                                        )
+                            )
                 )
     , minimap = Minimap.chunkImage matrix2
     }
 
 
-render : Chunk -> Playground.Shape
-render chunk =
-    let
-        textures =
-            List.map Terrain.render chunk.textures
+{-| The part of the world that is on screen, in world coordinates
+-}
+type alias View =
+    { left : Float, right : Float, bottom : Float, top : Float }
 
-        objects =
-            chunk.objects
-                |> List.indexedMap
-                    (\x ->
-                        List.indexedMap
-                            (\y ->
-                                Maybe.map
-                                    (Object.render
-                                        >> Playground.move (toFloat x * tileSize) (toFloat y * tileSize)
-                                        >> Playground.move ((chunkSize / -2) * tileSize) ((chunkSize / -2) * tileSize)
-                                    )
-                            )
-                            >> List.reverse
-                    )
-                |> List.transpose
-                |> List.concat
-                |> List.filterMap identity
+
+{-| How far object sprites reach from their base: trees are 96px wide and reach
+144px up (conifers) and 16px down.
+-}
+objectReach : { side : Float, up : Float, down : Float }
+objectReach =
+    { side = 48, up = 144, down = 16 }
+
+
+{-| Whether anything in chunk (cx, cy) can be on screen
+-}
+chunkVisible : View -> ( Int, Int ) -> Bool
+chunkVisible view ( cx, cy ) =
+    let
+        size =
+            chunkSize * tileSize
+
+        ( x, y ) =
+            ( toFloat cx * size, toFloat cy * size )
     in
-    textures
-        ++ objects
-        |> Playground.group
+    (x + size / 2 + objectReach.side > view.left)
+        && (x - size / 2 - objectReach.side < view.right)
+        && (y + size / 2 + objectReach.down > view.bottom)
+        && (y - size / 2 - objectReach.up < view.top)
+
+
+{-| Render a chunk at its place in the world. Returns the ground (terrain plus flat
+objects like flowers, always beneath characters) and the upright objects paired
+with the y coordinate of their base, so they can be depth-sorted with characters.
+Only objects that can be on screen are rendered.
+-}
+renderChunk : Int -> View -> ( Int, Int ) -> Chunk -> ( List Playground.Shape, List ( Float, Playground.Shape ) )
+renderChunk now view ( cx, cy ) chunk =
+    let
+        size =
+            chunkSize * tileSize
+
+        -- world position of object (0, 0)
+        ( ox, oy ) =
+            ( toFloat cx * size - size / 2, toFloat cy * size - size / 2 )
+
+        -- Index range of objects that can reach the screen. Indices 64 and 65
+        -- duplicate the first two of the next chunk, so skip them.
+        firstX =
+            max 0 (ceiling ((view.left - objectReach.side - ox) / tileSize))
+
+        lastX =
+            min (chunkSize - 1) (floor ((view.right + objectReach.side - ox) / tileSize))
+
+        firstY =
+            max 0 (ceiling ((view.bottom - objectReach.up - oy) / tileSize))
+
+        lastY =
+            min (chunkSize - 1) (floor ((view.top + objectReach.down - oy) / tileSize))
+
+        addObject wx frame y maybeObject (( ground, standing ) as acc) =
+            case maybeObject of
+                Nothing ->
+                    acc
+
+                Just object ->
+                    let
+                        wy =
+                            oy + toFloat y * tileSize
+
+                        shape =
+                            Object.render frame object |> Playground.move wx wy
+                    in
+                    if Object.isFlat object then
+                        ( shape :: ground, standing )
+
+                    else
+                        ( ground, ( wy, shape ) :: standing )
+
+        addColumn x column acc =
+            column
+                |> List.drop firstY
+                |> List.take (lastY - firstY + 1)
+                |> foldlIndexed firstY
+                    (addObject (ox + toFloat x * tileSize) (Terrain.windFrame now (cx * chunkSize + x)))
+                    acc
+
+        ( flat, upright ) =
+            chunk.objects
+                |> List.drop firstX
+                |> List.take (lastX - firstX + 1)
+                |> foldlIndexed firstX addColumn ( [], [] )
+
+        terrain =
+            List.map (Terrain.render now >> Playground.move (ox + size / 2) (oy + size / 2)) chunk.textures
+    in
+    ( terrain ++ flat, upright )
+
+
+foldlIndexed : Int -> (Int -> a -> b -> b) -> b -> List a -> b
+foldlIndexed i fn acc list =
+    case list of
+        [] ->
+            acc
+
+        x :: rest ->
+            foldlIndexed (i + 1) fn (fn i x acc) rest
+
+
+{-| Drop the terrain layers that have no tiles in this chunk. Each layer is drawn
+as a full-chunk quad, so empty ones are pure overdraw.
+-}
+dropEmptyLayers : Chunk -> Chunk
+dropEmptyLayers chunk =
+    let
+        present =
+            Matrix.toList chunk.terrain
+    in
+    { chunk
+        | textures =
+            -- a layer only has tiles next to its own terrain, except beach, which is drawn under all land
+            List.filter (\( t, _ ) -> t == Beach || List.member t present) chunk.textures
+    }
+
+
+{-| Whether a world position is impassable: water, or the trunk tile of a tree.
+Unloaded chunks are never blocked.
+-}
+blocked : Dict ( Int, Int ) (Request Chunk) -> Vec2 -> Bool
+blocked chunks { x, y } =
+    let
+        size =
+            chunkSize * tileSize
+
+        ( cx, cy ) =
+            ( floor ((x + size / 2) / size), floor ((y + size / 2) / size) )
+
+        -- position within the chunk, 0 at its bottom-left corner
+        ( lx, ly ) =
+            ( x + size / 2 - toFloat cx * size, y + size / 2 - toFloat cy * size )
+    in
+    case Dict.get ( cx, cy ) chunks of
+        Just (Done chunk) ->
+            let
+                -- terrain tile i is drawn at [i*16, i*16+16) from matrix index i+2
+                isWater =
+                    Matrix.get (floor (lx / tileSize) + 2) (floor (ly / tileSize) + 2) chunk.terrain == Just Water
+
+                -- object k is drawn centered at k*16
+                isTrunk =
+                    chunk.objects
+                        |> List.getAt (round (lx / tileSize))
+                        |> Maybe.andThen (List.getAt (round (ly / tileSize)))
+                        |> Maybe.join
+                        |> Maybe.map Object.isObstacle
+                        |> Maybe.withDefault False
+            in
+            isWater || isTrunk
+
+        _ ->
+            False
 
 
 permTable : PermutationTable
@@ -99,25 +238,72 @@ permTable2 =
     Simplex.permutationTableFromInt 420
 
 
-environmentFromCoords : Int -> Int -> Environment
-environmentFromCoords x y =
+{-| Generate the terrain and environment at a tile. To save time, noise layers that
+can't affect the result are left at 0: water only needs the height, and only
+grass and snow use the foliage.
+-}
+cellFromCoords : Int -> Int -> ( Terrain, Environment )
+cellFromCoords x y =
     let
         ( fx, fy ) =
             ( toFloat x, toFloat y )
+
+        height =
+            Simplex.fractal2d { steps = 8, stepSize = 2, persistence = 2, scale = 4 } permTable fx fy + 0.2
+
+        seed =
+            Random.initialSeed (x * chunkSize * chunkSize + y)
     in
-    { height = Simplex.fractal2d { steps = 8, stepSize = 2, persistence = 2, scale = 4 } permTable fx fy + 0.2
-    , temp = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable2 fx fy
-    , humidity = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable fx fy
-    , foliage = Simplex.fractal2d { steps = 3, stepSize = 8, persistence = 2, scale = 2 } permTable fx fy
-    , volcanism = Simplex.fractal2d { steps = 6, stepSize = 4, persistence = 2, scale = 2 } permTable2 fx fy
-    , seed = Random.initialSeed (x * chunkSize * chunkSize + y)
-    , x = x
-    , y = y
-    }
+    if height < 0 then
+        ( Water
+        , { height = height, temp = 0, humidity = 0, foliage = 0, volcanism = 0, seed = seed, x = x, y = y }
+        )
+
+    else
+        let
+            env =
+                { height = height
+                , temp = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable2 fx fy
+                , humidity = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable fx fy
+                , foliage = 0
+                , volcanism = Simplex.fractal2d { steps = 6, stepSize = 4, persistence = 2, scale = 2 } permTable2 fx fy
+                , seed = seed
+                , x = x
+                , y = y
+                }
+
+            terrain =
+                generate env
+        in
+        ( terrain
+        , case terrain of
+            Grass ->
+                withFoliage env
+
+            GrassDark ->
+                withFoliage env
+
+            GrassDry ->
+                withFoliage env
+
+            Snow ->
+                withFoliage env
+
+            _ ->
+                env
+        )
 
 
-tilemap : Matrix ( Terrain, Environment ) -> Terrain -> String
-tilemap matrix t =
+withFoliage : Environment -> Environment
+withFoliage env =
+    { env | foliage = Simplex.fractal2d { steps = 3, stepSize = 8, persistence = 2, scale = 2 } permTable (toFloat env.x) (toFloat env.y) }
+
+
+{-| The neighborhood of every tile in the chunk, in the order the lookup tables
+are laid out (rows top to bottom). Shared by all the terrain layers.
+-}
+neighborhoods : Matrix ( Terrain, Environment ) -> List (List (Maybe ( Neighbors Terrain, Seed )))
+neighborhoods matrix =
     List.range 2 (chunkSize + 1)
         |> List.reverse
         |> List.map
@@ -125,54 +311,59 @@ tilemap matrix t =
                 List.range 2 (chunkSize + 1)
                     |> List.map
                         (\x_ ->
-                            case getNeighbors x_ y_ matrix of
-                                Just neighbors ->
-                                    if t == Beach || anyNeighbor (\( t2, _ ) -> t2 == t) neighbors then
-                                        let
-                                            bools =
-                                                mapNeighbors
-                                                    (\( t2, _ ) ->
-                                                        (t2 == t)
-                                                            || (if t == Beach || t == Water then
-                                                                    t == Beach && t2 /= Water
-
-                                                                else
-                                                                    Terrain.level t < Terrain.level t2
-                                                               )
-                                                    )
-                                                    neighbors
-
-                                            tile =
-                                                edges bools
-                                        in
-                                        if tile == 11 || tile == 1 then
-                                            case Matrix.get x_ y_ matrix of
-                                                Just ( _, { seed } ) ->
-                                                    seed
-                                                        |> Random.step
-                                                            (if tile == 11 then
-                                                                Random.weighted ( 4, 11 ) [ ( 1, 16 ), ( 1, 17 ), ( 1, 18 ) ]
-
-                                                             else
-                                                                Random.uniform 1 [ 4 ]
-                                                            )
-                                                        |> Tuple.first
-
-                                                Nothing ->
-                                                    tile
-
-                                        else
-                                            tile
-
-                                    else
-                                        0
-
-                                Nothing ->
-                                    0
+                            getNeighbors x_ y_ matrix
+                                |> Maybe.map (\n -> ( mapNeighbors Tuple.first n, (Tuple.second n.center).seed ))
                         )
             )
-        |> Image.fromList2d
-        |> Image.toPngUrl
+
+
+tilemap : List (List (Maybe ( Neighbors Terrain, Seed ))) -> Terrain -> String
+tilemap cells t =
+    cells
+        |> List.map
+            (List.map
+                (\cell ->
+                    case cell of
+                        Just ( neighbors, seed ) ->
+                            if t == Beach || anyNeighbor (\t2 -> t2 == t) neighbors then
+                                let
+                                    bools =
+                                        mapNeighbors
+                                            (\t2 ->
+                                                (t2 == t)
+                                                    || (if t == Beach || t == Water then
+                                                            t == Beach && t2 /= Water
+
+                                                        else
+                                                            Terrain.level t < Terrain.level t2
+                                                       )
+                                            )
+                                            neighbors
+
+                                    tile =
+                                        edges bools
+                                in
+                                if tile == 11 then
+                                    seed
+                                        |> Random.step (Random.weighted ( 4, 11 ) [ ( 1, 16 ), ( 1, 17 ), ( 1, 18 ) ])
+                                        |> Tuple.first
+
+                                else if tile == 1 then
+                                    seed
+                                        |> Random.step (Random.uniform 1 [ 4 ])
+                                        |> Tuple.first
+
+                                else
+                                    tile
+
+                            else
+                                0
+
+                        Nothing ->
+                            0
+                )
+            )
+        |> Png.lookupTable
 
 
 edges : Neighbors Bool -> Int

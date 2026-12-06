@@ -21,6 +21,7 @@ import Time
 import Types exposing (..)
 import UI exposing (..)
 import UI.Button as Button exposing (Action(..))
+import World
 
 
 {-| Lamdera applications define 'app' instead of 'main'.
@@ -172,7 +173,7 @@ updateFromBackend msg model =
         ( ChunkResponse x y chunk, GamePage game ) ->
             ( { model
                 | page =
-                    GamePage { game | chunks = Dict.insert ( x, y ) (Done chunk) game.chunks }
+                    GamePage { game | chunks = Dict.insert ( x, y ) (Done (World.dropEmptyLayers chunk)) game.chunks }
               }
             , Cmd.none
             )

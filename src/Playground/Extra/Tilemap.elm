@@ -1,4 +1,4 @@
-module Playground.Extra.Tilemap exposing (tilemap)
+module Playground.Extra.Tilemap exposing (animatedTilemap, tilemap)
 
 import Math.Vector2 exposing (Vec2, vec2)
 import Math.Vector4 exposing (Vec4)
@@ -10,7 +10,17 @@ import WebGL.Texture exposing (Texture)
 
 
 tilemap : Float -> Float -> String -> String -> Shape2d
-tilemap tileW tileH tileset lut =
+tilemap =
+    animatedTilemap { frames = 1, frame = 0, wave = 0 }
+
+
+{-| Like `tilemap`, but the tileset holds `frames` animation frames side by side,
+and `frame` picks which one to draw. With `wave` > 0, each group of `wave` tile
+columns is one frame behind the group to its left, so the animation rolls across
+the map from left to right.
+-}
+animatedTilemap : { frames : Int, frame : Int, wave : Float } -> Float -> Float -> String -> String -> Shape2d
+animatedTilemap { frames, frame, wave } tileW tileH tileset lut =
     Shape2d
         { x = 0
         , y = 0
@@ -68,6 +78,9 @@ tilemap tileW tileH tileset lut =
                                                         , uAtlasSize = vec2 w1 h1
                                                         , uLut = lut_
                                                         , uLutSize = vec2 w2 h2
+                                                        , uFrames = toFloat frames
+                                                        , uFrame = toFloat (modBy frames frame)
+                                                        , uWave = wave
                                                         , z = z
                                                         }
                                                 )
@@ -89,6 +102,9 @@ uniform vec2 uAtlasSize;
 uniform vec2 uLutSize;
 uniform vec2 uTileSize;
 uniform float uA;
+uniform float uFrames;
+uniform float uFrame;
+uniform float uWave;
 
 float color2float(vec4 color) {
 
@@ -113,14 +129,17 @@ void main () {
 
    //(2i + 1)/(2N) Pixel center
    vec2 coordinate = (point + 0.5) / uLutSize;
-   float index = color2float(texture2D(uLut, coordinate));
+   float index = floor(color2float(texture2D(uLut, coordinate)) + 0.5);
    if (index <= 0.0) discard;
-   vec2 grid = uAtlasSize / uTileSize;
+   // each animation frame is a full copy of the tileset, laid out side by side
+   vec2 grid = vec2(uAtlasSize.x / uFrames, uAtlasSize.y) / uTileSize;
    // tile indexes in uAtlas starts from zero, but in lut zero is used for
    // "none" placeholder
    vec2 tile = vec2(modI((index - 1.), grid.x), int(index - 1.) / int(grid.x));
    // inverting reading botom to top
    tile.y = grid.y - tile.y - 1.;
+   float frame = uWave > 0. ? mod(uFrame - floor(point.x / uWave), uFrames) : uFrame;
+   tile.x += frame * grid.x;
    vec2 fragmentOffsetPx = floor(offset * uTileSize);
    //(2i + 1)/(2N) Pixel center
    vec2 pixel = (floor(tile * uTileSize + fragmentOffsetPx) + 0.5) / uAtlasSize;

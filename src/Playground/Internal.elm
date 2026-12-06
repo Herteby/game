@@ -101,8 +101,8 @@ requestTexture missing textures =
 
 textureOption : Texture.Options
 textureOption =
-    { magnify = Texture.linear
-    , minify = Texture.linear
+    { magnify = Texture.nearest
+    , minify = Texture.nearest
     , horizontalWrap = Texture.clampToEdge
     , verticalWrap = Texture.clampToEdge
     , flipY = True

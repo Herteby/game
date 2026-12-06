@@ -47,8 +47,8 @@ skinList =
     List.range 1 45
 
 
-update : { a | keyboard : List Key, time : Time } -> Character -> Character
-update { keyboard, time } player =
+update : (Vec2 -> Bool) -> { a | keyboard : List Key, time : Time } -> Character -> Character
+update blocked { keyboard, time } player =
     let
         dir =
             toXY keyboard
@@ -74,11 +74,28 @@ update { keyboard, time } player =
 
             else
                 speed
+        step =
+            Vec2.scale (speed_ * d) dir
+
+        canStand coords =
+            not (List.any (\( ox, oy ) -> blocked { x = coords.x + ox, y = coords.y + oy }) feet)
+
+        tryMove coords delta =
+            let
+                next =
+                    Vec2.add coords delta
+            in
+            -- If we're already stuck (e.g. spawned inside water) let the player walk out
+            if canStand next || not (canStand coords) then
+                next
+
+            else
+                coords
     in
     { player
         | coords =
-            Vec2.scale (speed_ * d) dir
-                |> Vec2.add player.coords
+            -- Move one axis at a time so the player slides along obstacles
+            tryMove (tryMove player.coords { x = step.x, y = 0 }) { x = 0, y = step.y }
         , direction =
             if dir.y > 0 then
                 Up
@@ -134,6 +151,20 @@ interpolate time char coords =
 
         else
             char.coords
+
+
+{-| Collision box at the character's feet, relative to its center (sprite is 26x36)
+-}
+feet : List ( Float, Float )
+feet =
+    [ ( -6, -17 ), ( 6, -17 ), ( -6, -11 ), ( 6, -11 ) ]
+
+
+{-| Where the character's feet are relative to its center, used for depth sorting
+-}
+feetOffset : Float
+feetOffset =
+    -16
 
 
 url : Int -> String

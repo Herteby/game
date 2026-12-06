@@ -172,7 +172,7 @@ update msg model =
                 , textures = textures
                 , player =
                     if model.chatInput == Nothing then
-                        Character.update model model.player
+                        Character.update (World.blocked model.chunks) model model.player
 
                     else
                         model.player
@@ -395,49 +395,59 @@ loadingBar toLoad progress =
 render : GameModel -> List Shape
 render game =
     let
-        terrain =
-            game.chunks
-                |> Dict.toList
-                |> List.sortBy (Tuple.first >> Tuple.second)
-                |> List.reverse
-                |> List.filterMap
-                    (\( ( x, y ), chunk ) ->
-                        let
-                            chunkVec =
-                                { x = toFloat x, y = toFloat y }
-
-                            diff =
-                                Vec2.sub chunkVec (Vec2.scale (1 / World.chunkSize / Terrain.tileSize) game.player.coords)
-                        in
-                        case chunk of
-                            Pending ->
-                                Nothing
-
-                            Done chunk_ ->
-                                if abs diff.x < 1 && abs diff.y < 1 then
-                                    World.render chunk_
-                                        |> Playground.move
-                                            (toFloat x * World.chunkSize * Terrain.tileSize)
-                                            (toFloat y * World.chunkSize * Terrain.tileSize)
-                                        |> Just
-
-                                else
-                                    Nothing
-                    )
-    in
-    [ terrain
-        ++ (((game.player |> (\c -> ( c, c.coords ))) :: Dict.values game.others)
-                |> List.sortBy (Tuple.second >> .y >> negate)
-                |> List.map (\( c, coords ) -> Character.render game.time c |> Playground.move coords.x coords.y)
-           )
-        |> Playground.group
-        |> (if List.member Key.Spacebar game.keyboard then
-                Playground.move (negate game.player.coords.x) (negate game.player.coords.y)
+        zoom =
+            if List.member Key.Spacebar game.keyboard then
+                1
 
             else
-                Playground.scale 2
-                    >> Playground.move (negate game.player.coords.x * 2) (negate game.player.coords.y * 2)
+                2
+
+        onScreen =
+            { left = game.player.coords.x - game.screen.width / 2 / zoom
+            , right = game.player.coords.x + game.screen.width / 2 / zoom
+            , bottom = game.player.coords.y - game.screen.height / 2 / zoom
+            , top = game.player.coords.y + game.screen.height / 2 / zoom
+            }
+
+        ( ground, objects ) =
+            game.chunks
+                |> Dict.foldr
+                    (\coords chunk (( groundAcc, objectsAcc ) as acc) ->
+                        case chunk of
+                            Done chunk_ ->
+                                if World.chunkVisible onScreen coords then
+                                    let
+                                        ( g, o ) =
+                                            World.renderChunk game.time.now onScreen coords chunk_
+                                    in
+                                    ( g ++ groundAcc, o ++ objectsAcc )
+
+                                else
+                                    acc
+
+                            Pending ->
+                                acc
+                    )
+                    ( [], [] )
+
+        characters =
+            ((game.player |> (\c -> ( c, c.coords ))) :: Dict.values game.others)
+                |> List.map
+                    (\( c, coords ) ->
+                        ( coords.y + Character.feetOffset
+                        , Character.render game.time c |> Playground.move coords.x coords.y
+                        )
+                    )
+    in
+    [ ground
+        ++ ((objects ++ characters)
+                -- things further up the screen are further away, so draw them first
+                |> List.sortBy (Tuple.first >> negate)
+                |> List.map Tuple.second
            )
+        |> Playground.group
+        |> Playground.scale zoom
+        |> Playground.move (negate game.player.coords.x * zoom) (negate game.player.coords.y * zoom)
     , if game.showMinimap then
         Minimap.render game.chunks |> Playground.fade 0.8
 

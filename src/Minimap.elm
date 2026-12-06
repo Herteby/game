@@ -2,7 +2,7 @@ module Minimap exposing (..)
 
 import Chunk exposing (Chunk, Request(..))
 import Dict exposing (Dict)
-import Image
+import Png
 import Matrix exposing (Matrix)
 import Playground
 import Terrain exposing (Terrain(..))
@@ -37,8 +37,7 @@ chunkImage =
         >> List.take 64
         >> List.map (List.drop 1 >> List.take 64)
         >> List.reverse
-        >> Image.fromList2d
-        >> Image.toPngUrl
+        >> Png.rgb
 
 
 tileColor : Terrain -> number

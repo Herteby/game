@@ -1,4 +1,4 @@
-module Music exposing (Track, credits, next, player, tracks)
+module Music exposing (Track, next, player, tracks)
 
 {-| Background music: the tracks in public/music, played in random order.
 -}
@@ -93,26 +93,3 @@ player config =
 volume : Float
 volume =
     0.3
-
-
-{-| The attribution list
--}
-credits : Html msg
-credits =
-    div [ class "credits" ]
-        [ h2 [] [ text "Music" ]
-        , ul []
-            (tracks
-                |> Array.toList
-                |> List.map
-                    (\track ->
-                        li []
-                            [ text ("Music track: " ++ track.title ++ " by " ++ track.artist)
-                            , br [] []
-                            , text "Source: "
-                            , a [ href "https://freetouse.com/music", target "_blank", rel "noopener" ]
-                                [ text "https://freetouse.com/music" ]
-                            ]
-                    )
-            )
-        ]

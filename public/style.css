@@ -714,7 +714,7 @@ main > *:not(:last-child) {
   max-width: 400px;
   overflow-y: auto;
 }
-.credits h2 {
+.credits h2:first-child {
   margin-top: 0;
 }
 .credits ul {

@@ -7,6 +7,7 @@ import Browser.Events exposing (Visibility(..))
 import Character exposing (Character, Direction(..), Speed(..))
 import Chunk exposing (Chunk, Request(..))
 import Dict exposing (Dict)
+import Env
 import FontAwesome.Icon exposing (Icon)
 import FontAwesome.Solid as Solid
 import Html exposing (..)
@@ -259,6 +260,9 @@ update msg model =
             else
                 ( model, Cmd.none )
 
+        ClearChunks ->
+            ( model, Lamdera.sendToBackend ClearAllChunks )
+
         ToggleMinimap ->
             ( { model | showMinimap = not model.showMinimap }, Cmd.none )
 
@@ -345,6 +349,14 @@ view toMsg extraButtons model =
                     :: [ uiButton Solid.users "Open player list" TogglePlayerList
                        , uiButton Solid.map "Show map" ToggleMinimap
                        ]
+                    ++ (case Env.mode of
+                            -- for trying out changes to the world generator
+                            Env.Development ->
+                                [ uiButton Solid.redo "Regenerate the world (dev only)" ClearChunks ]
+
+                            Env.Production ->
+                                []
+                       )
                  )
                     |> List.map (Html.map toMsg)
                     |> (\buttons -> buttons ++ extraButtons)

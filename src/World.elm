@@ -92,10 +92,11 @@ chunkVisible view ( cx, cy ) =
         ( x, y ) =
             ( toFloat cx * size, toFloat cy * size )
     in
+    -- objects stick out above the chunk by `up` and below it by `down`
     (x + size / 2 + objectReach.side > view.left)
         && (x - size / 2 - objectReach.side < view.right)
-        && (y + size / 2 + objectReach.down > view.bottom)
-        && (y - size / 2 - objectReach.up < view.top)
+        && (y + size / 2 + objectReach.up > view.bottom)
+        && (y - size / 2 - objectReach.down < view.top)
 
 
 {-| Render a chunk at its place in the world. Returns the ground (terrain plus flat

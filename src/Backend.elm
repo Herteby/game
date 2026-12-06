@@ -176,17 +176,27 @@ updateFromFrontend sessionId clientId msg model =
                         chunk =
                             World.generateChunk x y
                     in
-                    ( case Env.mode of
-                        Env.Development ->
-                            model
-
-                        Env.Production ->
-                            { model | chunks = Dict.insert ( x, y ) chunk model.chunks }
+                    ( { model | chunks = Dict.insert ( x, y ) chunk model.chunks }
                     , Cmd.batch
                         [ Lamdera.sendToFrontend clientId (ChunkResponse x y chunk)
                         , pregenerate (missingNeighbors x y model)
                         ]
                     )
+
+        ClearAllChunks ->
+            -- the dev only "Regenerate the world" button: drop the saved chunks so
+            -- they're generated again with the current generator
+            case Env.mode of
+                Env.Development ->
+                    ( { model | chunks = Dict.empty }
+                    , model.accounts
+                        |> List.filterMap .loggedIn
+                        |> List.map (\id -> Lamdera.sendToFrontend id ChunksCleared)
+                        |> Cmd.batch
+                    )
+
+                Env.Production ->
+                    ( model, Cmd.none )
 
         SendMessage message ->
             ( model
@@ -213,18 +223,13 @@ updateFromFrontend sessionId clientId msg model =
 
 {-| The chunks around a requested one that haven't been generated yet. Generating
 them ahead of time means they're ready by the time a player walks into them, so
-they pop in sooner. Development mode doesn't store chunks, so there it's none.
+they pop in sooner.
 -}
 missingNeighbors : Int -> Int -> BackendModel -> List ( Int, Int )
 missingNeighbors x y model =
-    case Env.mode of
-        Env.Development ->
-            []
-
-        Env.Production ->
-            List.range (x - 1) (x + 1)
-                |> List.concatMap (\nx -> List.range (y - 1) (y + 1) |> List.map (Tuple.pair nx))
-                |> List.filter (\coords -> coords /= ( x, y ) && not (Dict.member coords model.chunks))
+    List.range (x - 1) (x + 1)
+        |> List.concatMap (\nx -> List.range (y - 1) (y + 1) |> List.map (Tuple.pair nx))
+        |> List.filter (\coords -> coords /= ( x, y ) && not (Dict.member coords model.chunks))
 
 
 {-| Generate the given chunks one at a time, each in its own update

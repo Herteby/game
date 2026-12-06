@@ -64,6 +64,7 @@ type ToBackend
     | UpdatePlayer Character
     | SendMessage String
     | GetChunk Int Int
+    | ClearAllChunks
 
 
 type BackendMsg
@@ -82,6 +83,7 @@ type ToFrontend
     | UpdateOtherPlayer String Character
     | GotMessage Message
     | ChunkResponse Int Int Chunk
+    | ChunksCleared
 
 
 type alias GameModel =
@@ -128,6 +130,7 @@ type GameMsg
     | GotTexture (Result ( String, Texture.Error ) ( String, Texture ))
     | ChatInput String
     | ToggleMinimap
+    | ClearChunks
     | TogglePlayerList
     | RemoveMessage Int
     | TouchStart Int Vec2

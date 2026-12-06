@@ -3,6 +3,7 @@ module Frontend exposing (app, init)
 import AltMath.Vector2 exposing (Vec2)
 import Browser.Events
 import Chunk exposing (Request(..))
+import Credits
 import Dict exposing (Dict)
 import FontAwesome.Solid as Solid
 import FontAwesome.Styles
@@ -210,6 +211,10 @@ updateFromBackend_ msg model =
             , Cmd.none
             )
 
+        ( ChunksCleared, GamePage game ) ->
+            -- the next tick requests the chunks around the player again
+            ( { model | page = GamePage { game | chunks = Dict.empty } }, Cmd.none )
+
         ( ChunkResponse x y chunk, GamePage game ) ->
             ( { model
                 | page =
@@ -254,7 +259,7 @@ view model =
         [ if model.showCredits then
             -- instead of the page, so the start menu doesn't show through
             modal (Just ToggleCredits)
-                [ Music.credits
+                [ Credits.view
                 , Button.secondary
                     { action = Enabled ToggleCredits
                     , text = "Back"
@@ -330,8 +335,8 @@ startView =
             }
         , Button.secondary
             { action = Enabled ToggleCredits
-            , text = "Music credits"
-            , icon = Just Solid.music
+            , text = "Credits"
+            , icon = Just Solid.info
             , attrs = []
             }
         ]

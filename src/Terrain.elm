@@ -20,6 +20,7 @@ type alias Environment =
 type Terrain
     = Water
     | Beach
+    | GravelBeach
     | Dirt
     | DirtDark
     | Grass
@@ -53,7 +54,12 @@ generate { height, temp, humidity, volcanism } =
         Snow
 
     else if height < 0.1 then
-        Beach
+        -- colder shores are gravel, so the sand doesn't run straight into snow
+        if temp < gravelTemp then
+            GravelBeach
+
+        else
+            Beach
 
     else if height < 0.12 then
         Dirt
@@ -71,10 +77,18 @@ generate { height, temp, humidity, volcanism } =
         Grass
 
 
+{-| Below this temperature beaches are gravel (snow starts at -0.2)
+-}
+gravelTemp : Float
+gravelTemp =
+    -0.1
+
+
 list : List Terrain
 list =
     [ Water
     , Beach
+    , GravelBeach
     , Dirt
     , DirtDark
     , GrassDry
@@ -174,6 +188,9 @@ render now ( t, map ) =
 
                 Beach ->
                     "beach"
+
+                GravelBeach ->
+                    "gravelBeach"
 
                 Dirt ->
                     "dirt1"

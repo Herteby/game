@@ -123,6 +123,9 @@ generator terrain ({ height, humidity, temp, foliage, x, y } as env) =
             else
                 none
 
+        GravelBeach ->
+            none
+
         Dirt ->
             none
 

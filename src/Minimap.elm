@@ -101,6 +101,9 @@ tileColor t =
         Beach ->
             0xF7D2A0FF
 
+        GravelBeach ->
+            0x96938DFF
+
         Dirt ->
             0xBE9052FF
 

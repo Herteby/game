@@ -60,6 +60,9 @@ surface terrain =
         Beach ->
             Just "grass"
 
+        GravelBeach ->
+            Just "concrete"
+
         Dirt ->
             Just "grass"
 

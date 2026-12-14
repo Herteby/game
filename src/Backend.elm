@@ -1,12 +1,17 @@
 module Backend exposing (app)
 
 import Account exposing (Account)
+import Animal
 import Character exposing (Character)
+import Chunk
 import Dict
 import Env
 import Lamdera exposing (ClientId, SessionId)
 import List.Extra as List
+import Random
+import Set
 import Task
+import Time
 import Types exposing (..)
 import World
 
@@ -15,7 +20,12 @@ app =
     Lamdera.backend
         { init = init
         , update = update
-        , subscriptions = \_ -> Lamdera.onConnect ClientConnected
+        , subscriptions =
+            \_ ->
+                Sub.batch
+                    [ Lamdera.onConnect ClientConnected
+                    , Time.every Animal.tickTime AnimalTick
+                    ]
         , updateFromFrontend = updateFromFrontend
         }
 
@@ -25,6 +35,8 @@ init =
     ( { accounts = []
       , chunks = Dict.empty
       , sessions = Dict.empty
+      , animals = Dict.empty
+      , seed = Random.initialSeed 0
       }
     , Cmd.none
     )
@@ -45,8 +57,22 @@ update msg model =
                 model
 
               else
-                { model | chunks = Dict.insert ( x, y ) (World.generateChunk x y) model.chunks }
+                addChunk x y (World.generateChunk x y) model
             , pregenerate rest
+            )
+
+        AnimalTick posix ->
+            animalTick (Time.posixToMillis posix) model
+
+        SpawnAllAnimals ->
+            ( { model
+                | animals =
+                    model.chunks
+                        |> Dict.keys
+                        |> List.concatMap (Animal.spawn (\coords -> Dict.get coords model.chunks))
+                        |> Dict.fromList
+              }
+            , Cmd.none
             )
 
         ClientConnected sessionId clientId ->
@@ -176,7 +202,7 @@ updateFromFrontend sessionId clientId msg model =
                         chunk =
                             World.generateChunk x y
                     in
-                    ( { model | chunks = Dict.insert ( x, y ) chunk model.chunks }
+                    ( addChunk x y chunk model
                     , Cmd.batch
                         [ Lamdera.sendToFrontend clientId (ChunkResponse x y chunk)
                         , pregenerate (missingNeighbors x y model)
@@ -188,7 +214,7 @@ updateFromFrontend sessionId clientId msg model =
             -- they're generated again with the current generator
             case Env.mode of
                 Env.Development ->
-                    ( { model | chunks = Dict.empty }
+                    ( { model | chunks = Dict.empty, animals = Dict.empty }
                     , model.accounts
                         |> List.filterMap .loggedIn
                         |> List.map (\id -> Lamdera.sendToFrontend id ChunksCleared)
@@ -219,6 +245,72 @@ updateFromFrontend sessionId clientId msg model =
                 Nothing ->
                     Cmd.none
             )
+
+
+{-| Save a newly generated chunk, and the animals it gets
+-}
+addChunk : Int -> Int -> Chunk.Chunk -> BackendModel -> BackendModel
+addChunk x y chunk model =
+    let
+        chunks =
+            Dict.insert ( x, y ) chunk model.chunks
+    in
+    { model
+        | chunks = chunks
+        , animals =
+            Animal.spawn (\coords -> Dict.get coords chunks) ( x, y )
+                |> List.foldl (\( id, animal ) -> Dict.insert id animal) model.animals
+    }
+
+
+{-| Move the animals in the chunks players have loaded, and send each player the
+animals near them. The rest stay where they are until someone comes by.
+-}
+animalTick : Int -> BackendModel -> ( BackendModel, Cmd BackendMsg )
+animalTick now model =
+    let
+        online =
+            List.filter (\a -> a.loggedIn /= Nothing) model.accounts
+
+        players =
+            List.map (\a -> { username = a.username, coords = a.character.coords }) online
+
+        active =
+            online
+                |> List.concatMap (.character >> .coords >> World.chunksAround)
+                |> Set.fromList
+
+        isActive animal =
+            Set.member (World.chunkAt animal.char.coords) active
+
+        ( animals, seed ) =
+            Dict.foldl
+                (\id animal ( acc, s ) ->
+                    if isActive animal then
+                        Animal.tick (\coords -> Dict.get coords model.chunks) now players animal s
+                            |> Tuple.mapFirst (\a -> Dict.insert id a acc)
+
+                    else
+                        ( acc, s )
+                )
+                ( model.animals, model.seed )
+                model.animals
+
+        nearby account =
+            let
+                around =
+                    Set.fromList (World.chunksAround account.character.coords)
+            in
+            animals
+                |> Dict.filter (\_ animal -> Set.member (World.chunkAt animal.char.coords) around)
+                |> Dict.toList
+                |> List.map (Tuple.mapSecond .char)
+    in
+    ( { model | animals = animals, seed = seed }
+    , online
+        |> List.filterMap (\a -> a.loggedIn |> Maybe.map (\id -> Lamdera.sendToFrontend id (UpdateAnimals (nearby a))))
+        |> Cmd.batch
+    )
 
 
 {-| The chunks around a requested one that haven't been generated yet. Generating

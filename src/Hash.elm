@@ -1,4 +1,4 @@
-module Hash exposing (Hash, fromString)
+module Hash exposing (Hash(..), fromString)
 
 import Sha256
 

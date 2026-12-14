@@ -204,8 +204,34 @@ updateFromBackend_ msg model =
                                 memory.others
                                     |> Dict.update username
                                         (\prev ->
-                                            Just ( character, Maybe.unwrap character.coords (Tuple.first >> .coords) prev )
+                                            let
+                                                -- the start time is on the sender's clock, so start it on ours.
+                                                -- (nothing else changes during an emote, so an update carrying one means it just started)
+                                                emote =
+                                                    Maybe.map (\( e, _ ) -> ( e, memory.time.now )) character.emote
+                                            in
+                                            Just ( { character | emote = emote }, Maybe.unwrap character.coords (Tuple.first >> .coords) prev )
                                         )
+                        }
+              }
+            , Cmd.none
+            )
+
+        ( UpdateAnimals seen, GamePage game ) ->
+            -- keep drawing each one where it was, and let it walk to its new position
+            ( { model
+                | page =
+                    GamePage
+                        { game
+                            | animals =
+                                seen
+                                    |> List.map
+                                        (\( id, char ) ->
+                                            ( id
+                                            , ( char, Dict.get id game.animals |> Maybe.unwrap char.coords Tuple.second )
+                                            )
+                                        )
+                                    |> Dict.fromList
                         }
               }
             , Cmd.none

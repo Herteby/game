@@ -15,14 +15,15 @@ import Terrain exposing (Terrain(..))
 
 
 {-| The map, one pixel per tile, centered on the player, with a 2x2 yellow
-marker with a black border for every player (including ourselves). Used both as
+marker with a black border for every player (including ourselves) and a green one
+for every animal. Used both as
 the full screen map and as the small one in the corner. It's HTML rather than part
 of the WebGL scene, so the box clips the chunk images, and every position is
 rounded to whole pixels so the map and markers stay sharp. Unloaded chunks are
 left transparent.
 -}
-view : { width : Int, height : Int, fullscreen : Bool } -> Vec2 -> List Vec2 -> Dict ( Int, Int ) (Request Chunk) -> Html msg
-view box center players chunks =
+view : { width : Int, height : Int, fullscreen : Bool } -> Vec2 -> List Vec2 -> List Vec2 -> Dict ( Int, Int ) (Request Chunk) -> Html msg
+view box center players animals chunks =
     let
         px n =
             String.fromInt n ++ "px"
@@ -59,9 +60,11 @@ view box center players chunks =
         marker name i coords =
             ( name ++ String.fromInt i, div (class name :: pos (toMap coords)) [] )
 
-        -- all borders first, so overlapping markers don't cover each other's yellow
+        -- all borders first, so overlapping markers don't cover each other's color,
+        -- and players over animals
         markers =
-            List.indexedMap (marker "markerBorder") players
+            List.indexedMap (marker "markerBorder") (animals ++ players)
+                ++ List.indexedMap (marker "marker animal") animals
                 ++ List.indexedMap (marker "marker") players
     in
     Html.Keyed.node "div"

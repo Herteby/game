@@ -8,6 +8,7 @@ import Random exposing (Seed)
 type alias Environment =
     { height : Float
     , temp : Float
+    , smoothTemp : Float
     , humidity : Float
     , foliage : Float
     , volcanism : Float
@@ -37,7 +38,7 @@ tileSize =
 
 
 generate : Environment -> Terrain
-generate { height, temp, humidity, volcanism } =
+generate { height, temp, smoothTemp, humidity, volcanism } =
     if height < 0 then
         Water
 
@@ -55,7 +56,8 @@ generate { height, temp, humidity, volcanism } =
 
     else if height < 0.1 then
         -- colder shores are gravel, so the sand doesn't run straight into snow
-        if temp < gravelTemp then
+        -- (the smooth temperature, so gravel beaches don't come and go in patches)
+        if smoothTemp < gravelTemp then
             GravelBeach
 
         else

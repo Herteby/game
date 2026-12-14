@@ -29,7 +29,6 @@ tracks =
         , { artist = "Epic Spectrum", title = "Aftermath" }
         , { artist = "Epic Spectrum", title = "Ascend" }
         , { artist = "Epic Spectrum", title = "Ethos" }
-        , { artist = "Epic Spectrum", title = "Flowering" }
         , { artist = "Epic Spectrum", title = "Timeless" }
         , { artist = "Epic Spectrum", title = "Wayfarer" }
         , { artist = "Zambolino", title = "Blue Skies" }

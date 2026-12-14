@@ -196,10 +196,29 @@ dropEmptyLayers chunk =
     }
 
 
-{-| Whether a world position is impassable: water, lava, or the trunk tile of a tree.
-Unloaded chunks are never blocked.
+{-| Looks up a chunk by its coordinates. The frontend only has the chunks it has
+loaded (see `loaded`), the backend has all the generated ones.
 -}
-blocked : Dict ( Int, Int ) (Request Chunk) -> Vec2 -> Bool
+type alias GetChunk =
+    ( Int, Int ) -> Maybe Chunk
+
+
+{-| The frontend's loaded chunks
+-}
+loaded : Dict ( Int, Int ) (Request Chunk) -> GetChunk
+loaded chunks coords =
+    case Dict.get coords chunks of
+        Just (Done chunk) ->
+            Just chunk
+
+        _ ->
+            Nothing
+
+
+{-| Whether a world position is impassable: water, lava, or the trunk tile of a tree.
+Missing chunks are never blocked.
+-}
+blocked : GetChunk -> Vec2 -> Bool
 blocked chunks coords =
     let
         isLiquid =
@@ -229,9 +248,9 @@ blocked chunks coords =
     isLiquid || isTrunk
 
 
-{-| The terrain at a world position, if its chunk is loaded
+{-| The terrain at a world position, if its chunk is there
 -}
-terrainAt : Dict ( Int, Int ) (Request Chunk) -> Vec2 -> Maybe Terrain
+terrainAt : GetChunk -> Vec2 -> Maybe Terrain
 terrainAt chunks coords =
     locate chunks coords
         |> Maybe.andThen
@@ -241,24 +260,53 @@ terrainAt chunks coords =
             )
 
 
-{-| The loaded chunk a world position is in, and the position within it (0 at
-its bottom-left corner)
+{-| The chunk a world position is in, and the position within it (0 at its
+bottom-left corner)
 -}
-locate : Dict ( Int, Int ) (Request Chunk) -> Vec2 -> Maybe ( Chunk, ( Float, Float ) )
-locate chunks { x, y } =
+locate : GetChunk -> Vec2 -> Maybe ( Chunk, ( Float, Float ) )
+locate getChunk ({ x, y } as coords) =
     let
         size =
             chunkSize * tileSize
 
         ( cx, cy ) =
-            ( floor ((x + size / 2) / size), floor ((y + size / 2) / size) )
+            chunkAt coords
     in
-    case Dict.get ( cx, cy ) chunks of
-        Just (Done chunk) ->
-            Just ( chunk, ( x + size / 2 - toFloat cx * size, y + size / 2 - toFloat cy * size ) )
+    getChunk ( cx, cy )
+        |> Maybe.map (\chunk -> ( chunk, ( x + size / 2 - toFloat cx * size, y + size / 2 - toFloat cy * size ) ))
 
-        _ ->
-            Nothing
+
+{-| The chunks a player has loaded: the four it is between, plus a ring around
+them for the minimap. The four nearest come first, so they're requested first.
+-}
+chunksAround : Vec2 -> List ( Int, Int )
+chunksAround { x, y } =
+    let
+        size =
+            chunkSize * tileSize
+
+        ( cx, cy ) =
+            ( round (x / size - 0.5), round (y / size - 0.5) )
+    in
+    ([ ( 0, 0 ), ( 1, 0 ), ( 0, 1 ), ( 1, 1 ) ]
+        ++ (List.range -1 2
+                |> List.concatMap (\dx -> List.range -1 2 |> List.map (Tuple.pair dx))
+                |> List.filter (\( dx, dy ) -> dx < 0 || dx > 1 || dy < 0 || dy > 1)
+           )
+    )
+        |> List.map (\( dx, dy ) -> ( cx + dx, cy + dy ))
+
+
+{-| The coordinates of the chunk a world position is in. Chunk (cx, cy) is
+centered on (cx, cy) * chunkSize * tileSize.
+-}
+chunkAt : Vec2 -> ( Int, Int )
+chunkAt { x, y } =
+    let
+        size =
+            chunkSize * tileSize
+    in
+    ( floor ((x + size / 2) / size), floor ((y + size / 2) / size) )
 
 
 permTable : PermutationTable
@@ -289,14 +337,22 @@ cellFromCoords x y =
     in
     if height < 0 then
         ( Water
-        , { height = height, temp = 0, humidity = 0, foliage = 0, volcanism = 0, seed = seed, x = x, y = y }
+        , { height = height, temp = 0, smoothTemp = 0, humidity = 0, foliage = 0, volcanism = 0, seed = seed, x = x, y = y }
         )
 
     else
         let
+            -- The temperature is this plus a finer layer of noise. Together they
+            -- equal fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 }
+            -- (steps 2-5 of it weigh 30/31), but this smooth part is also kept on
+            -- its own, for edges that shouldn't be ragged.
+            smoothTemp =
+                Simplex.fractal2d { steps = 4, stepSize = 4, persistence = 2, scale = 40 } permTable2 fx fy
+
             env =
                 { height = height
-                , temp = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable2 fx fy
+                , temp = (30 * smoothTemp + Simplex.noise2d permTable2 (fx / 10) (fy / 10)) / 31
+                , smoothTemp = smoothTemp
                 , humidity = Simplex.fractal2d { steps = 5, stepSize = 4, persistence = 2, scale = 10 } permTable fx fy
                 , foliage = 0
                 , volcanism = volcanismAt x y

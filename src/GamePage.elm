@@ -4,6 +4,7 @@ import Account exposing (Account)
 import AltMath.Vector2 as Vec2 exposing (Vec2)
 import Browser.Dom
 import Browser.Events exposing (Visibility(..))
+import Animal
 import Character exposing (Character, Direction(..), Speed(..))
 import Chunk exposing (Chunk, Request(..))
 import Dict exposing (Dict)
@@ -48,6 +49,7 @@ init account others posix =
       , username = account.username
       , player = account.character
       , others = Dict.map (\_ c -> ( c, c.coords )) others
+      , animals = Dict.empty
       , bubbles = Dict.empty
       , chunks = Dict.empty
       , messages = []
@@ -113,7 +115,16 @@ update msg model =
                         )
 
             else
-                ( { model | keyboard = key :: model.keyboard }, Cmd.none )
+                case ( Character.emoteForKey key, model.chatInput ) of
+                    ( Just emote, Nothing ) ->
+                        let
+                            player =
+                                model.player
+                        in
+                        ( { model | player = { player | emote = Just ( emote, model.time.now ) } }, Cmd.none )
+
+                    _ ->
+                        ( { model | keyboard = key :: model.keyboard }, Cmd.none )
 
         KeyUp key ->
             ( { model | keyboard = List.filter ((/=) key) model.keyboard }, Cmd.none )
@@ -152,11 +163,6 @@ update msg model =
                 delta =
                     now - model.time.now
 
-                ( cx, cy ) =
-                    ( round <| model.player.coords.x / (64 * 16) - 0.5
-                    , round <| model.player.coords.y / (64 * 16) - 0.5
-                    )
-
                 ( lastUpdate, cmd_ ) =
                     if model.player /= Tuple.second model.lastUpdate && (model.time.now > Tuple.first model.lastUpdate + 250) then
                         ( ( model.time.now, model.player )
@@ -174,7 +180,7 @@ update msg model =
 
                 player =
                     if model.chatInput == Nothing then
-                        Character.update (World.blocked model.chunks) model.time (movementInput model) model.player
+                        Character.update (World.blocked (World.loaded model.chunks)) model.time (movementInput model) model.player
 
                     else
                         model.player
@@ -185,7 +191,7 @@ update msg model =
 
                 footstep =
                     if player.speed /= Standing && step /= model.time.now // 250 then
-                        World.terrainAt model.chunks { x = player.coords.x, y = player.coords.y + Character.feetOffset }
+                        World.terrainAt (World.loaded model.chunks) { x = player.coords.x, y = player.coords.y + Character.feetOffset }
                             |> Maybe.map (Sound.footstep step)
                             |> Maybe.withDefault Cmd.none
 
@@ -199,17 +205,17 @@ update msg model =
                 , textures = textures
                 , player = player
                 , others = Dict.map (\_ ( c, coords ) -> ( c, Character.interpolate model.time c coords )) model.others
+                , animals = Dict.map (\_ ( c, coords ) -> ( c, Character.interpolate model.time c coords )) model.animals
                 , fps = 1000 // model.time.delta :: model.fps |> List.take 60
               }
             , Cmd.batch [ cmd_, cmd__, footstep ]
             )
-                -- the 4x4 chunks around the player: (cx, cy) to (cx + 1, cy + 1) are the
-                -- four the player is between, plus a ring around them for the minimap
+                -- the 4x4 chunks around the player
                 |> (\result ->
                         List.foldl
-                            (\( dx, dy ) -> andThen (checkChunk (cx + dx) (cy + dy)))
+                            (\( x, y ) -> andThen (checkChunk x y))
                             result
-                            loadedOffsets
+                            (World.chunksAround model.player.coords)
                    )
                 |> andThen setTotalToLoad
 
@@ -283,16 +289,6 @@ andThen fn ( model, cmd ) =
     fn model |> Tuple.mapSecond (\cmd_ -> Cmd.batch [ cmd, cmd_ ])
 
 
-loadedOffsets : List ( Int, Int )
-loadedOffsets =
-    -- the four nearest first, so they arrive first
-    [ ( 0, 0 ), ( 1, 0 ), ( 0, 1 ), ( 1, 1 ) ]
-        ++ (List.range -1 2
-                |> List.concatMap (\dx -> List.range -1 2 |> List.map (Tuple.pair dx))
-                |> List.filter (\( dx, dy ) -> dx < 0 || dx > 1 || dy < 0 || dy > 1)
-           )
-
-
 checkChunk x y model =
     if Dict.get ( x, y ) model.chunks == Nothing then
         ( { model | chunks = Dict.insert ( x, y ) Pending model.chunks }
@@ -337,7 +333,7 @@ view toMsg extraButtons model =
                 calculateRemaining model
 
             toLoad =
-                Set.size model.totalToLoad + List.length loadedOffsets
+                Set.size model.totalToLoad + List.length (World.chunksAround model.player.coords)
         in
         loadingBar toLoad (toLoad - remaining)
 
@@ -385,6 +381,7 @@ gameView model =
                 )
                 model.player.coords
                 (model.player.coords :: List.map Tuple.second (Dict.values model.others))
+                (List.map Tuple.second (Dict.values model.animals))
                 model.chunks
             , joystick model.stick
             , info model
@@ -498,8 +495,29 @@ stickRadius =
     50
 
 
+{-| Sprinting (Shift, or dragging the joystick far) is a dev feature
+-}
+canSprint : Bool
+canSprint =
+    case Env.mode of
+        Env.Development ->
+            True
+
+        Env.Production ->
+            False
+
+
 movementInput : GameModel -> Character.Input
 movementInput model =
+    let
+        input =
+            movementInput_ model
+    in
+    { input | sprint = input.sprint && canSprint }
+
+
+movementInput_ : GameModel -> Character.Input
+movementInput_ model =
     case model.stick of
         Just { origin, current } ->
             let
@@ -561,7 +579,7 @@ joystick maybeStick =
                     String.fromFloat n ++ "px"
             in
             div
-                [ classList [ ( "joystick", True ), ( "sprinting", length > stickSprintAt ) ]
+                [ classList [ ( "joystick", True ), ( "sprinting", canSprint && length > stickSprintAt ) ]
                 , style "left" (px origin.x)
                 , style "top" (px origin.y)
                 ]
@@ -761,9 +779,18 @@ render game =
                         , Character.render game.time c |> Playground.move coords.x coords.y
                         )
                     )
+
+        animals =
+            Dict.values game.animals
+                |> List.map
+                    (\( c, coords ) ->
+                        ( coords.y + Character.feetOffset
+                        , Animal.render game.time c |> Playground.move coords.x coords.y
+                        )
+                    )
     in
     [ ground
-        ++ ((objects ++ characters)
+        ++ ((objects ++ characters ++ animals)
                 -- things further up the screen are further away, so draw them first
                 |> List.sortBy (Tuple.first >> negate)
                 |> List.map Tuple.second

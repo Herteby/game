@@ -468,6 +468,9 @@ main > *:not(:last-child) {
   margin: -1px 0 0 -1px;
   background: #f2ca31;
 }
+.map .marker.animal {
+  background: #4fd14a;
+}
 .map .markerBorder {
   width: 4px;
   height: 4px;

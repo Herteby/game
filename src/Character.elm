@@ -12,7 +12,17 @@ type alias Character =
     , direction : Direction
     , speed : Speed
     , skin : Int
+    , emote : Maybe ( Emote, Int )
     }
+
+
+{-| The emotes, played with keys 1-4. The Int is when it started (time.now).
+-}
+type Emote
+    = ShakeHead
+    | Nod
+    | Laugh
+    | Surprised
 
 
 type Direction
@@ -26,6 +36,7 @@ type Speed
     = Standing
     | Walking
     | Sprinting
+    | Strolling -- half speed, for wandering animals
 
 
 {-| Where new characters start out
@@ -43,15 +54,25 @@ create skin =
             , direction = Down
             , speed = Standing
             , skin = skin
+            , emote = Nothing
             }
 
     else
         Nothing
 
 
+{-| The sprite sheets in public/characters, all from Time Fantasy:
+
+  - 1-40: the main heroes (chara1-5)
+  - 41-45: the beast tribe heroes
+  - 46-69: more heroes (chara6-8, from the monsters pack)
+
+Each one has an emote sheet in public/characters/emotes.
+
+-}
 skinList : List Int
 skinList =
-    List.range 1 45
+    List.range 1 69
 
 
 {-| Movement input: a direction (length 0 to 1) and whether to sprint.
@@ -96,8 +117,8 @@ update blocked time { dir, sprint } player =
         step =
             Vec2.scale (speed_ * d) dir
 
-        canStand coords =
-            not (List.any (\( ox, oy ) -> blocked { x = coords.x + ox, y = coords.y + oy }) feet)
+        canStand_ =
+            canStand blocked
 
         tryMove coords delta =
             let
@@ -105,7 +126,7 @@ update blocked time { dir, sprint } player =
                     Vec2.add coords delta
             in
             -- If we're already stuck (e.g. spawned inside water) let the player walk out
-            if canStand next || not (canStand coords) then
+            if canStand_ next || not (canStand_ coords) then
                 next
 
             else
@@ -132,6 +153,18 @@ update blocked time { dir, sprint } player =
 
             else
                 Right
+        , emote =
+            -- walking off ends an emote, and so does finishing it
+            case player.emote of
+                Just ( _, start ) ->
+                    if dir /= { x = 0, y = 0 } || time.now - start >= emoteDuration then
+                        Nothing
+
+                    else
+                        player.emote
+
+                Nothing ->
+                    Nothing
         , speed =
             if dir == { x = 0, y = 0 } then
                 Standing
@@ -152,11 +185,15 @@ interpolate time char coords =
     else
         let
             sprint =
-                if char.speed == Sprinting then
-                    3
+                case char.speed of
+                    Sprinting ->
+                        3
 
-                else
-                    1
+                    Strolling ->
+                        0.5
+
+                    _ ->
+                        1
 
             d =
                 time.delta |> toFloat |> clamp 0 60
@@ -181,6 +218,13 @@ feet =
     [ ( -6, -17 ), ( 6, -17 ), ( -6, -11 ), ( 6, -11 ) ]
 
 
+{-| Whether a character can stand here, judging by its feet
+-}
+canStand : (Vec2 -> Bool) -> Vec2 -> Bool
+canStand blocked coords =
+    not (List.any (\( ox, oy ) -> blocked { x = coords.x + ox, y = coords.y + oy }) feet)
+
+
 {-| Where the character's feet are relative to its center, used for depth sorting
 -}
 feetOffset : Float
@@ -193,16 +237,93 @@ url skin =
     "/characters/" ++ String.fromInt skin ++ ".png"
 
 
-tile : Int -> Int -> Playground.Shape
-tile skin frame =
-    Playground.tile 26 36 (url skin) frame
+emoteUrl : Int -> String
+emoteUrl skin =
+    "/characters/emotes/" ++ String.fromInt skin ++ ".png"
+
+
+emoteDuration : Int
+emoteDuration =
+    1200
+
+
+{-| The emote for keys 1-4
+-}
+emoteForKey : Key -> Maybe Emote
+emoteForKey key =
+    case key of
+        Key.One ->
+            Just ShakeHead
+
+        Key.Two ->
+            Just Nod
+
+        Key.Three ->
+            Just Laugh
+
+        Key.Four ->
+            Just Surprised
+
+        _ ->
+            Nothing
 
 
 render : Playground.Time -> Character -> Playground.Shape
 render time char =
+    case char.emote of
+        Just ( emote, start ) ->
+            if time.now - start < emoteDuration then
+                renderEmote (time.now - start) char.skin emote
+
+            else
+                renderWalk (url char.skin) time char
+
+        Nothing ->
+            renderWalk (url char.skin) time char
+
+
+{-| Each row of an emote sheet is one emote, 3 frames facing down, played 0 1 2 1
+-}
+renderEmote : Int -> Int -> Emote -> Playground.Shape
+renderEmote elapsed skin emote =
     let
+        row =
+            case emote of
+                ShakeHead ->
+                    0
+
+                Nod ->
+                    3
+
+                Laugh ->
+                    6
+
+                Surprised ->
+                    9
+
+        frame =
+            case modBy 4 (elapsed // 150) of
+                3 ->
+                    1
+
+                n ->
+                    n
+    in
+    Playground.tile 26 36 (emoteUrl skin) (row + frame)
+
+
+{-| Standing or walking, from a sheet laid out like the ones in public/characters
+-}
+renderWalk : String -> Playground.Time -> Character -> Playground.Shape
+renderWalk sheet time char =
+    let
+        -- the walk cycle takes 500ms, slowed down along with strolling
         mod =
-            time.now |> modBy 500
+            if char.speed == Strolling then
+                time.now // 2 |> modBy 500
+
+            else
+                time.now |> modBy 500
 
         row =
             case char.direction of
@@ -234,7 +355,7 @@ render time char =
             else
                 row + 1
     in
-    tile char.skin frame
+    Playground.tile 26 36 sheet frame
 
 
 speed =

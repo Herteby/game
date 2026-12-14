@@ -1,6 +1,7 @@
 module Types exposing (..)
 
 import Account exposing (Account)
+import Animal exposing (Animal)
 import AltMath.Vector2 exposing (Vec2)
 import Browser.Dom
 import Browser.Events exposing (Visibility)
@@ -10,6 +11,7 @@ import Dict exposing (Dict)
 import Hash exposing (Hash)
 import Keyboard.Key exposing (Key)
 import Lamdera exposing (ClientId, SessionId)
+import Random
 import Playground exposing (Keyboard, Screen, Time)
 import Playground.Internal exposing (TextureManager)
 import Set exposing (Set)
@@ -38,6 +40,8 @@ type alias BackendModel =
     { accounts : List Account
     , chunks : Dict ( Int, Int ) Chunk
     , sessions : Dict SessionId String
+    , animals : Dict Animal.Id Animal
+    , seed : Random.Seed
     }
 
 
@@ -71,6 +75,8 @@ type BackendMsg
     = BNoop
     | ClientConnected SessionId ClientId
     | PregenerateChunks (List ( Int, Int ))
+    | AnimalTick Time.Posix
+    | SpawnAllAnimals -- give every saved chunk its animals, replacing any (the V23 migration sends it)
 
 
 type ToFrontend
@@ -84,6 +90,7 @@ type ToFrontend
     | GotMessage Message
     | ChunkResponse Int Int Chunk
     | ChunksCleared
+    | UpdateAnimals Animal.Seen
 
 
 type alias GameModel =
@@ -97,6 +104,7 @@ type alias GameModel =
     , username : String
     , player : Character
     , others : Dict String ( Character, Vec2 )
+    , animals : Dict Animal.Id ( Character, Vec2 ) -- like others
     , bubbles : Dict String Bubble
     , chunks : Dict ( Int, Int ) (Request Chunk)
     , messages : List ( Int, Message )
